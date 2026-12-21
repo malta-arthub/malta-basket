@@ -1,0 +1,365 @@
+import * as D from './db.js';
+import { lookup, similar } from './off.js';
+import { score, additiveRisk } from './score.js';
+import * as P from './prices.js';
+import { priceChart, PALETTE } from './chart.js';
+import { startScanner, stopScanner } from './scanner.js';
+
+const { db } = D;
+const main = document.getElementById('main');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const img = url => /^https:\/\//.test(url || '') ? `<img src="${esc(url)}" alt="" loading="lazy">` : '<span class="noimg" aria-hidden="true">🛒</span>';
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const memCache = {}; // products seen (e.g. alternatives) but not yet saved to your list
+
+const getProduct = code => db().products[code] || memCache[code] || null;
+const keep = code => { const p = getProduct(code); if (p && !db().products[code]) D.upsertProduct({ ...p, savedAt: Date.now() }); };
+
+function badge(p, big = false) {
+  const s = score(p);
+  return `<span class="score ${s.tone}${big ? ' big' : ''}" title="${esc(s.label)}"><b>${s.value ?? '?'}</b>${big ? `<small>${esc(s.label)}</small>` : ''}</span>`;
+}
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2600);
+}
+
+// ---------- router ----------
+function route() {
+  stopScanner();
+  const [, view, arg] = (location.hash || '#/scan').split('/');
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === (view === 'p' ? 'products' : view)));
+  window.scrollTo(0, 0);
+  ({ scan: viewScan, p: () => viewProduct(decodeURIComponent(arg || '')), products: viewProducts, list: viewList, settings: viewSettings }[view] || viewScan)();
+}
+addEventListener('hashchange', route);
+const go = h => { if (location.hash === h) route(); else location.hash = h; };
+
+// ---------- scan ----------
+function viewScan() {
+  const recent = [...new Set([...db().prices].reverse().map(p => p.code))].slice(0, 6).map(getProduct).filter(Boolean);
+  main.innerHTML = `
+  <section class="hero">
+    <h1>Scan a product</h1>
+    <p>Point the camera at the barcode. You'll see its health score, your price history and where it's cheapest.</p>
+    <div id="reader" class="reader"><button id="startCam" class="btn big">Start camera</button></div>
+    <form id="manual" class="row">
+      <input id="code" inputmode="numeric" pattern="[0-9]*" placeholder="…or type the barcode number" aria-label="Barcode number" autocomplete="off">
+      <button class="btn">Look up</button>
+    </form>
+  </section>
+  ${recent.length ? `<section><h2>Recently priced</h2><ul class="cards">${recent.map(cardHTML).join('')}</ul></section>` : `
+  <section class="tip"><h2>How it works</h2><ol>
+    <li>Scan a product in any shop — Lidl, Pama, Greens, Welbee's…</li>
+    <li>Type the shelf price. Tick “offer” if it's on promotion.</li>
+    <li>Over time the app tells you whether a price is a real deal, shows seasonal swings, and which shop is cheapest.</li>
+    <li>Build your shopping list from products you buy and see where to shop.</li></ol></section>`}`;
+  document.getElementById('startCam').onclick = async () => {
+    try { await startScanner('reader', code => go('#/p/' + encodeURIComponent(code))); }
+    catch (e) {
+      document.getElementById('reader').innerHTML = `<p class="warn">Camera not available: ${esc(e.message || e)}. Allow camera access for this site, or type the barcode below.</p>`;
+    }
+  };
+  document.getElementById('manual').onsubmit = e => {
+    e.preventDefault();
+    const c = document.getElementById('code').value.replace(/\D/g, '');
+    if (c.length >= 6) go('#/p/' + c); else toast('Barcodes have 8 or 13 digits');
+  };
+}
+
+function cardHTML(p) {
+  const best = P.bestNow(p.code);
+  return `<li><a class="card" href="#/p/${encodeURIComponent(p.code)}">
+    <span class="thumb">${img(p.image)}</span>
+    <span class="meta"><b>${esc(p.name)}</b><small>${esc([p.brand, p.quantity].filter(Boolean).join(' · '))}</small>
+    ${best ? `<small class="best">Best: <strong>${P.eur(best.price)}</strong> at ${esc(D.storeName(best.storeId))}</small>` : '<small>No price yet</small>'}</span>
+    ${badge(p)}</a></li>`;
+}
+
+// ---------- product ----------
+async function viewProduct(code) {
+  if (!code) return go('#/scan');
+  let p = getProduct(code);
+  if (!p) {
+    main.innerHTML = `<section class="hero"><p class="loading">Looking up ${esc(code)} on Open Food Facts…</p></section>`;
+    try { p = await lookup(code); }
+    catch (e) { return notFound(code, `Could not reach Open Food Facts (${esc(e.message)}). Check your connection.`); }
+    if (!p) return notFound(code, 'This barcode is not in Open Food Facts yet.');
+    D.upsertProduct({ ...p, savedAt: Date.now() });
+  } else if (!db().products[code]) keep(code);
+  renderProduct(p);
+}
+
+function notFound(code, why) {
+  main.innerHTML = `<section class="hero"><h1>Product ${esc(code)}</h1><p class="warn">${why}</p>
+  <p>You can still track its price: give it a name.</p>
+  <form id="mf" class="stack">
+    <label>Name<input id="mfName" required placeholder="e.g. Kinnie 1.5L"></label>
+    <label>Brand<input id="mfBrand" placeholder="optional"></label>
+    <label>Size<input id="mfQty" placeholder="e.g. 500 g or 1.5 l"></label>
+    <button class="btn">Save product</button>
+  </form>
+  <p class="small">Tip: add it to <a href="https://world.openfoodfacts.org/cgi/product.pl?code=${esc(code)}" target="_blank" rel="noopener">Open Food Facts</a> so everyone gets its ingredients and score.</p></section>`;
+  document.getElementById('mf').onsubmit = e => {
+    e.preventDefault();
+    const qty = document.getElementById('mfQty').value.trim();
+    const m = qty.replace(',', '.').match(/([\d.]+)\s*(kg|g|ml|cl|l)\b/i);
+    D.upsertProduct({
+      code, name: document.getElementById('mfName').value.trim(), brand: document.getElementById('mfBrand').value.trim(),
+      quantity: qty, qtyValue: m ? parseFloat(m[1]) : null, qtyUnit: m ? m[2].toLowerCase() : null,
+      additives: [], labels: [], categories: [], source: 'manual', savedAt: Date.now(),
+    });
+    route();
+  };
+}
+
+function renderProduct(p) {
+  const s = score(p);
+  const st = db().stores;
+  const last = db().settings.lastStoreId;
+  const inList = db().list.some(x => x.code === p.code);
+  main.innerHTML = `
+  <section class="hero prod">
+    <div class="phead"><span class="thumb lg">${img(p.image)}</span>
+      <div><h1>${esc(p.name)}</h1><p>${esc([p.brand, p.quantity].filter(Boolean).join(' · '))}</p>
+      <p class="small">Barcode ${esc(p.code)}${p.inMalta ? ' · sold in Malta' : ''}</p></div>
+      ${badge(p, true)}</div>
+    <form id="pf" class="pricebox">
+      <h2>Add today's price</h2>
+      <div class="grid2">
+        <label>Shop<select id="pfStore">${st.map(x => `<option value="${esc(x.id)}"${x.id === last ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="__new">+ Add a shop…</option></select></label>
+        <label>Price €<input id="pfPrice" inputmode="decimal" required placeholder="2.49" autocomplete="off"></label>
+        <label>Date<input id="pfDate" type="date" value="${D.today()}" max="${D.today()}"></label>
+        <label>Note<input id="pfNote" placeholder="optional, e.g. 2 for 1"></label>
+      </div>
+      <div class="checks">
+        <label class="chk"><input type="checkbox" id="pfOffer"> On offer / promotion</label>
+        <label class="chk"><input type="checkbox" id="pfBought" checked> I bought it</label>
+      </div>
+      <button class="btn big">Save price</button>
+      <div id="verdict"></div>
+    </form>
+  </section>
+  <div id="insights"></div>
+  <section><div class="row between"><h2>Health score</h2><button id="listBtn" class="btn ghost">${inList ? '✓ On shopping list' : '+ Shopping list'}</button></div>
+    ${s.value == null ? '<p>Open Food Facts has no Nutri-Score for this product yet, so no score can be calculated.</p>' : `
+    <div class="bars">${s.parts.map(x => `<div class="bar"><span>${x.name}</span><i><em style="width:${x.got / x.of * 100}%"></em></i><b>${x.got}/${x.of}</b></div>`).join('')}</div>`}
+    <ul class="facts">
+      ${p.nutriscore ? `<li><span class="ns ns-${p.nutriscore}">${p.nutriscore.toUpperCase()}</span> Nutri-Score</li>` : ''}
+      ${p.nova ? `<li><span class="nova n${p.nova}">${p.nova}</span> NOVA processing group${p.nova === 4 ? ' (ultra-processed)' : ''}</li>` : ''}
+      ${p.labels?.some(l => /organic|bio/.test(l)) ? '<li><span class="dot ok"></span> Organic</li>' : ''}
+    </ul>
+    ${p.additives?.length ? `<h3>Additives</h3><ul class="chips">${p.additives.map(a => `<li class="risk-${additiveRisk(a)}">${esc(a.replace(/^\w\w:/, '').toUpperCase())}</li>`).join('')}</ul>` : (p.source === 'off' ? '<p class="small">No additives listed.</p>' : '')}
+    ${p.ingredients ? `<details><summary>Ingredients</summary><p>${esc(p.ingredients)}</p>${p.allergens?.length ? `<p><b>Allergens:</b> ${esc(p.allergens.join(', '))}</p>` : ''}</details>` : ''}
+  </section>
+  <section id="alts"><h2>Healthier alternatives</h2>
+    <p class="small">Products of the same category from Open Food Facts, ranked by score, with the prices you've recorded.</p>
+    <button id="altBtn" class="btn">Find alternatives</button><div id="altOut"></div></section>`;
+
+  const sel = document.getElementById('pfStore');
+  sel.onchange = () => {
+    if (sel.value !== '__new') return;
+    const name = (prompt('Name of the shop (e.g. Lidl Qormi)') || '').trim();
+    if (name) { const ns = D.addStore(name); sel.insertAdjacentHTML('afterbegin', `<option value="${esc(ns.id)}">${esc(ns.name)}</option>`); sel.value = ns.id; }
+    else sel.selectedIndex = 0;
+  };
+  document.getElementById('pf').onsubmit = e => {
+    e.preventDefault();
+    const price = parseFloat(document.getElementById('pfPrice').value.replace(',', '.').replace('€', ''));
+    if (!(price > 0) || sel.value === '__new') return toast('Enter a price and pick a shop');
+    keep(p.code);
+    const entry = { code: p.code, storeId: sel.value, price: Math.round(price * 100) / 100, date: document.getElementById('pfDate').value || D.today(),
+      offer: document.getElementById('pfOffer').checked, bought: document.getElementById('pfBought').checked, note: document.getElementById('pfNote').value.trim() };
+    D.addPrice(entry);
+    const saved = db().prices[db().prices.length - 1];
+    const v = P.verdict(p.code, saved);
+    document.getElementById('pfPrice').value = ''; document.getElementById('pfNote').value = ''; document.getElementById('pfOffer').checked = false;
+    document.getElementById('verdict').innerHTML = `<p class="verdict ${v.kind}"><b>Saved ${P.eur(saved.price)} at ${esc(D.storeName(saved.storeId))}.</b> ${esc(v.text)}</p>`;
+    renderInsights(p);
+  };
+  document.getElementById('listBtn').onclick = e => {
+    keep(p.code);
+    const on = db().list.some(x => x.code === p.code);
+    D.setListItem(p.code, on ? null : {});
+    e.target.textContent = on ? '+ Shopping list' : '✓ On shopping list';
+  };
+  document.getElementById('altBtn').onclick = () => loadAlternatives(p);
+  renderInsights(p);
+}
+
+function renderInsights(p) {
+  const box = document.getElementById('insights');
+  const entries = D.pricesFor(p.code);
+  if (!entries.length) { box.innerHTML = ''; return; }
+  const st = P.stats(p.code);
+  const latest = P.latestByStore(p.code);
+  const best = P.bestNow(p.code);
+  const stores = [...new Set(entries.map(e => e.storeId))];
+  const months = P.byMonth(p.code);
+  const withData = months.filter(m => m.avg != null);
+  const maxM = Math.max(...withData.map(m => m.avg)), minM = Math.min(...withData.map(m => m.avg));
+  const up = P.unitPrice(p, best?.price);
+  box.innerHTML = `
+  <section class="insight">
+    <div class="figs">
+      <div><small>Cheapest now</small><b>${P.eur(best.price)}</b><span>${esc(D.storeName(best.storeId))}${up ? ` · ${P.eur(up.value)}/${up.unit}` : ''}</span></div>
+      <div><small>Usual price</small><b>${P.eur(st.median)}</b><span>${st.n} price${st.n > 1 ? 's' : ''} recorded</span></div>
+      <div><small>Range</small><b>${P.eur(st.min)}–${P.eur(st.max).slice(1)}</b><span>${st.spanDays} days of history</span></div>
+    </div>
+    <h2>Where it's cheapest</h2>
+    <div class="cmp">${latest.map((e, i) => {
+      const age = P.daysAgo(e.date);
+      return `<div class="cmprow${i === 0 ? ' win' : ''}"><span>${esc(D.storeName(e.storeId))}</span><i><em style="width:${e.price / latest[latest.length - 1].price * 100}%"></em></i><b>${P.eur(e.price)}</b><small>${e.offer ? 'offer · ' : ''}${age === 0 ? 'today' : age + 'd ago'}${age > 90 ? ' (old)' : ''}</small></div>`;
+    }).join('')}</div>
+    <h2>Price trend</h2>
+    <svg id="chart" class="chart" role="img" aria-label="Price history chart"></svg>
+    <p class="legend">${stores.map((s, i) => `<span><i style="background:${PALETTE[i % PALETTE.length]}"></i>${esc(D.storeName(s))}</span>`).join('')}<span><i class="filled"></i>filled dot = offer</span></p>
+    ${withData.length >= 2 ? `<h2>Seasonal pattern</h2><p class="small">Average price per calendar month${st.spanDays < 300 ? ' — needs about a year of scans to be reliable' : ''}.</p>
+    <div class="months">${months.map(m => `<div title="${m.n} prices"><i style="height:${m.avg ? 15 + (maxM > minM ? (m.avg - minM) / (maxM - minM) * 85 : 50) : 0}%"></i><b>${m.avg ? m.avg.toFixed(2) : ''}</b><span>${MONTHS[m.month][0]}</span></div>`).join('')}</div>` : ''}
+    <details><summary>All ${entries.length} recorded prices</summary><table class="hist"><tbody>${[...entries].reverse().map(e => `<tr><td>${esc(e.date)}</td><td>${esc(D.storeName(e.storeId))}</td><td>${P.eur(e.price)}${e.offer ? ' <span class="tag">offer</span>' : ''}${e.note ? ` <small>${esc(e.note)}</small>` : ''}</td><td><button class="x" data-del="${esc(e.id)}" aria-label="Delete this price">✕</button></td></tr>`).join('')}</tbody></table></details>
+  </section>`;
+  priceChart(document.getElementById('chart'), entries, D.storeName);
+  box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    if (confirm('Delete this price?')) { D.deletePrice(b.dataset.del); renderInsights(p); }
+  });
+}
+
+async function loadAlternatives(p) {
+  const out = document.getElementById('altOut');
+  const btn = document.getElementById('altBtn');
+  if (!p.category && !p.categories?.length) { out.innerHTML = '<p>This product has no category on Open Food Facts, so alternatives can\'t be found.</p>'; return; }
+  btn.disabled = true; out.innerHTML = '<p class="loading">Searching similar products…</p>';
+  let found = [];
+  try { found = await similar(p, { maltaOnly: db().settings.maltaOnly }); }
+  catch (e) { out.innerHTML = `<p class="warn">Search failed: ${esc(e.message)}</p>`; btn.disabled = false; return; }
+  // add your own products of the same category (they have your prices)
+  for (const own of Object.values(db().products)) {
+    if (own.code !== p.code && own.category && (own.category === p.category || p.categories?.includes(own.category)) && !found.some(f => f.code === own.code)) found.push(own);
+  }
+  found.forEach(f => { if (!db().products[f.code]) memCache[f.code] = f; });
+  const mine = score(p).value ?? -1;
+  const ranked = found.map(f => ({ f, s: score(f).value, best: P.bestNow(f.code) }))
+    .filter(x => x.s != null)
+    .sort((a, b) => b.s - a.s || (b.best ? 1 : 0) - (a.best ? 1 : 0))
+    .slice(0, 15);
+  btn.textContent = 'Search again'; btn.disabled = false;
+  if (!ranked.length) { out.innerHTML = '<p>No scored products found in this category.</p>'; return; }
+  out.innerHTML = `<ul class="cards">${ranked.map(({ f, s, best }) => {
+    const up = P.unitPrice(f, best?.price);
+    return `<li><a class="card" href="#/p/${encodeURIComponent(f.code)}"><span class="thumb">${img(f.image)}</span>
+      <span class="meta"><b>${esc(f.name)}</b><small>${esc([f.brand, f.quantity].filter(Boolean).join(' · '))}${f.inMalta ? ' · in Malta' : ''}</small>
+      ${best ? `<small class="best">${P.eur(best.price)} at ${esc(D.storeName(best.storeId))}${up ? ` · ${P.eur(up.value)}/${up.unit}` : ''}</small>` : '<small>Not priced by you yet</small>'}
+      ${s > mine ? `<small class="up">+${s - mine} points better</small>` : ''}</span>${badge(f)}</a></li>`;
+  }).join('')}</ul>`;
+}
+
+// ---------- products ----------
+function viewProducts() {
+  const all = Object.values(db().products);
+  main.innerHTML = `<section class="hero"><h1>My products</h1><p>${all.length} product${all.length === 1 ? '' : 's'} scanned, ${db().prices.length} prices recorded.</p>
+    <div class="row"><input id="q" type="search" placeholder="Search name or brand" aria-label="Search products">
+    <select id="sort" aria-label="Sort"><option value="recent">Recent</option><option value="name">Name</option><option value="score">Best score</option></select></div></section>
+    <section><ul class="cards" id="plist"></ul></section>`;
+  const draw = () => {
+    const q = document.getElementById('q').value.toLowerCase();
+    const sort = document.getElementById('sort').value;
+    const lastSeen = c => Math.max(db().products[c].savedAt || 0, ...D.pricesFor(c).map(x => D.parseDay(x.date).getTime()));
+    const items = all.filter(p => (p.name + ' ' + (p.brand || '')).toLowerCase().includes(q))
+      .sort(sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : sort === 'score' ? (a, b) => (score(b).value ?? -1) - (score(a).value ?? -1) : (a, b) => lastSeen(b.code) - lastSeen(a.code));
+    document.getElementById('plist').innerHTML = items.map(cardHTML).join('') || '<li class="empty">Nothing here yet — scan your first product.</li>';
+  };
+  document.getElementById('q').oninput = draw;
+  document.getElementById('sort').onchange = draw;
+  draw();
+}
+
+// ---------- shopping list ----------
+function viewList() {
+  const list = db().list.filter(x => getProduct(x.code));
+  const basket = P.usualBasket().filter(b => !list.some(l => l.code === b.code) && getProduct(b.code));
+  const pl = P.plan(list.filter(x => !x.done));
+  const bestOne = pl.oneStop.find(s => s.missing === 0);
+  main.innerHTML = `
+  <section class="hero"><h1>Shopping list</h1>
+    ${list.length ? `<p>${list.length} item${list.length > 1 ? 's' : ''}. Tick them off while you shop.</p>` : '<p>Add products from your usual basket below, or from any product page.</p>'}
+    <form id="addf" class="row"><input id="addq" list="allp" placeholder="Add a product you've scanned…" aria-label="Add product"><datalist id="allp">${Object.values(db().products).map(p => `<option value="${esc(p.name)}${p.brand ? ' – ' + esc(p.brand) : ''}">`).join('')}</datalist><button class="btn">Add</button></form>
+  </section>
+  ${list.length ? `<section><ul class="litems">${list.map(it => {
+    const p = getProduct(it.code), b = P.bestNow(it.code);
+    return `<li class="${it.done ? 'done' : ''}"><label class="chk"><input type="checkbox" data-done="${esc(it.code)}"${it.done ? ' checked' : ''}><span><a href="#/p/${encodeURIComponent(it.code)}">${esc(p.name)}</a><small>${esc(p.brand || '')}${p.brand && b ? ' · ' : ''}${b ? `best ${P.eur(b.price)} at ${esc(D.storeName(b.storeId))}` : (p.brand ? ' · ' : '') + 'no price yet'}</small></span></label>
+    <span class="qty"><button data-q="-1" data-c="${esc(it.code)}" aria-label="Less">−</button><b>${it.qty}</b><button data-q="1" data-c="${esc(it.code)}" aria-label="More">+</button></span></li>`;
+  }).join('')}</ul>
+  ${list.some(x => x.done) ? '<button id="clearDone" class="btn ghost">Remove ticked items</button>' : ''}</section>` : ''}
+  ${pl.rows.length ? `<section class="insight"><h2>Where to shop</h2>
+    <div class="figs">
+      <div><small>Cheapest split</small><b>${P.eur(pl.splitTotal)}</b><span>${pl.split.length} shop${pl.split.length === 1 ? '' : 's'}${pl.unknown ? `, ${pl.unknown} item${pl.unknown > 1 ? 's' : ''} unpriced` : ''}</span></div>
+      ${bestOne ? `<div><small>Best single shop</small><b>${P.eur(bestOne.total)}</b><span>${esc(bestOne.store.name)} · you'd save ${P.eur(bestOne.total - pl.splitTotal)} by splitting</span></div>` : ''}
+    </div>
+    ${pl.split.map(g => `<h3>${esc(D.storeName(g.storeId))} <small>${P.eur(g.total)}</small></h3><ul class="plain">${g.items.map(r => `<li>${r.qty} × ${esc(getProduct(r.code).name)} <b>${P.eur(r.best.price * r.qty)}</b></li>`).join('')}</ul>`).join('')}
+    <h3>Everything in one shop</h3>
+    <div class="cmp">${pl.oneStop.map((s, i) => `<div class="cmprow${i === 0 && !s.missing ? ' win' : ''}"><span>${esc(s.store.name)}</span><i><em style="width:${s.covered / pl.rows.length * 100}%"></em></i><b>${P.eur(s.total)}</b><small>${s.missing ? `${s.missing} item${s.missing > 1 ? 's' : ''} without price` : 'all items priced'}</small></div>`).join('')}</div>
+    <p class="small">Uses the latest price you recorded per shop (prices older than 90 days only if nothing newer).</p></section>` : ''}
+  <section><h2>Your usual basket</h2>
+    ${basket.length ? `<p class="small">Products you've marked as bought, most frequent first.</p><ul class="chips add">${basket.map(b => `<li><button data-add="${esc(b.code)}">+ ${esc(getProduct(b.code).name)} <small>${b.times}×</small></button></li>`).join('')}</ul>
+    <button id="addAll" class="btn ghost">Add all ${basket.length}</button>` : '<p class="small">Every time you save a price with “I bought it” ticked, the product joins your usual basket.</p>'}
+  </section>`;
+
+  main.querySelectorAll('[data-done]').forEach(c => c.onchange = () => { D.setListItem(c.dataset.done, { done: c.checked }); viewList(); });
+  main.querySelectorAll('[data-q]').forEach(b => b.onclick = () => {
+    const it = db().list.find(x => x.code === b.dataset.c); const q = it.qty + Number(b.dataset.q);
+    D.setListItem(it.code, q <= 0 ? null : { qty: q }); viewList();
+  });
+  main.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { D.setListItem(b.dataset.add, {}); viewList(); });
+  document.getElementById('addAll')?.addEventListener('click', () => { basket.forEach(b => D.setListItem(b.code, {})); viewList(); });
+  document.getElementById('clearDone')?.addEventListener('click', () => { db().list.filter(x => x.done).forEach(x => D.setListItem(x.code, null)); viewList(); });
+  document.getElementById('addf').onsubmit = e => {
+    e.preventDefault();
+    const v = document.getElementById('addq').value.trim().toLowerCase();
+    const p = Object.values(db().products).find(x => (x.name + (x.brand ? ' – ' + x.brand : '')).toLowerCase() === v)
+      || Object.values(db().products).find(x => x.name.toLowerCase().includes(v));
+    if (!v || !p) return toast('Not found — scan it first');
+    D.setListItem(p.code, {}); viewList();
+  };
+}
+
+// ---------- settings ----------
+function viewSettings() {
+  const s = db();
+  main.innerHTML = `
+  <section class="hero"><h1>Shops & settings</h1></section>
+  <section><h2>Shops</h2><ul class="shops">${s.stores.map(x => `<li><input value="${esc(x.name)}" data-sid="${esc(x.id)}" aria-label="Shop name"><button class="x" data-rm="${esc(x.id)}" aria-label="Remove ${esc(x.name)}">✕</button></li>`).join('')}</ul>
+    <form id="ns" class="row"><input id="nsName" placeholder="New shop, e.g. Lidl Birkirkara" aria-label="New shop name"><button class="btn">Add shop</button></form>
+    <p class="small">Tip: add separate entries for branches if their prices differ.</p></section>
+  <section><h2>Alternatives</h2><label class="chk"><input type="checkbox" id="malta"${s.settings.maltaOnly ? ' checked' : ''}> Only suggest products listed as sold in Malta</label>
+    <p class="small">Open Food Facts has fewer Maltese entries, so this may show fewer results.</p></section>
+  <section><h2>Backup</h2><p class="small">Your data is stored only on this phone. Export a backup regularly, or to move it to another device.</p>
+    <div class="row"><button id="exp" class="btn">Export backup</button><label class="btn ghost file">Import backup<input type="file" id="imp" accept="application/json,.json"></label></div></section>
+  <section><h2>About the data</h2><p class="small">Product data and ingredients come from <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> (open database, ODbL). The health score is this app's own transparent approximation of Yuka's method (60 % Nutri-Score, 30 % additives, 10 % organic) — it is not Yuka's official score.</p>
+    <button id="wipe" class="btn danger">Delete all my data</button></section>`;
+  main.querySelectorAll('[data-sid]').forEach(i => i.onchange = () => { if (i.value.trim()) D.renameStore(i.dataset.sid, i.value.trim()); });
+  main.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => {
+    const used = s.prices.filter(p => p.storeId === b.dataset.rm).length;
+    if (used && !confirm(`This shop has ${used} recorded prices. They will show as “Unknown shop”. Remove anyway?`)) return;
+    D.removeStore(b.dataset.rm); viewSettings();
+  });
+  document.getElementById('ns').onsubmit = e => { e.preventDefault(); const n = document.getElementById('nsName').value.trim(); if (n) { D.addStore(n); viewSettings(); } };
+  document.getElementById('malta').onchange = e => { s.settings.maltaOnly = e.target.checked; D.save(); };
+  document.getElementById('exp').onclick = () => {
+    const blob = new Blob([JSON.stringify(db(), null, 1)], { type: 'application/json' });
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `malta-basket-${D.today()}.json` });
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  document.getElementById('imp').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { D.replaceAll(JSON.parse(await f.text())); toast('Backup restored'); viewSettings(); }
+    catch (err) { toast(err.message); }
+  };
+  document.getElementById('wipe').onclick = () => {
+    if (confirm('Delete all products, prices and lists from this phone? Export a backup first if unsure.')) { localStorage.clear(); location.hash = '#/scan'; location.reload(); }
+  };
+}
+
+route();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Malta Basket</title>
+<meta name="description" content="Scan grocery barcodes in Malta, see a health score, track prices per shop and plan the cheapest shopping trip.">
+<meta name="theme-color" content="#00463c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Basket">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@700&family=Inter:wght@400;600&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top"><a href="#/scan" class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 12h22l-2.5 13a2 2 0 0 1-2 1.6H9.5a2 2 0 0 1-2-1.6z" fill="#e6f5c8"/><path d="M10 12l4-7M22 12l-4-7" stroke="#e6f5c8" stroke-width="2.4" stroke-linecap="round"/><path d="M11 16v6M16 16v6M21 16v6" stroke="#00463c" stroke-width="2" stroke-linecap="round"/></svg>Malta Basket</a></header>
+<main id="main"><p class="loading">Loading…</p></main>
+<div id="toast" class="toast" role="status" hidden></div>
+<nav aria-label="Main">
+  <a href="#/scan" data-v="scan"><svg viewBox="0 0 24 24"><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3M7 8v8M10 8v8M13 8v8M17 8v8"/></svg>Scan</a>
+  <a href="#/products" data-v="products"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Products</a>
+  <a href="#/list" data-v="list"><svg viewBox="0 0 24 24"><path d="M4 7h3l2 10h9l2-7H8"/><circle cx="10" cy="20" r="1"/><circle cx="17" cy="20" r="1"/></svg>List</a>
+  <a href="#/settings" data-v="settings"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6v10H3zM9 20v-6h6v6"/></svg>Shops</a>
+</nav>
+<noscript>This app needs JavaScript.</noscript>
+<script src="vendor/html5-qrcode.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
