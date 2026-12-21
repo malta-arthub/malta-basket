@@ -12,6 +12,7 @@ const FIELDS = [
 async function getJSON(url) {
   const r = await fetch(url, { headers: { Accept: 'application/json' } });
   if (!r.ok) throw new Error(`Open Food Facts answered ${r.status}`);
+  if (!(r.headers.get('content-type') || '').includes('json')) throw new Error('Open Food Facts is busy right now, try again in a minute');
   return r.json();
 }
 
@@ -54,18 +55,49 @@ export async function lookup(code) {
   return normalize({ ...data.product, code: data.product.code || code });
 }
 
-// Products of the same category, for alternatives. Tries the most specific category first,
-// then broader ones until enough results are found.
+// Products of the same kind, for alternatives. Open Food Facts data is crowd-sourced and some
+// products carry wrong categories, so a result must share most of this product's category path.
+const searchCache = new Map();
+
+async function searchCategory(cat, maltaOnly) {
+  const key = cat + maltaOnly;
+  if (searchCache.has(key)) return searchCache.get(key);
+  const q = new URLSearchParams({
+    action: 'process', json: '1', page_size: '60', sort_by: 'unique_scans_n', fields: FIELDS,
+    tagtype_0: 'categories', tag_contains_0: 'contains', tag_0: cat,
+  });
+  if (maltaOnly) q.set('tagtype_1', 'countries'), q.set('tag_contains_1', 'contains'), q.set('tag_1', 'en:malta');
+  const data = await getJSON(`${BASE}/cgi/search.pl?${q}`);
+  searchCache.set(key, data.products || []);
+  return data.products || [];
+}
+
+export function categoryMatch(product, other) {
+  const mine = product.categories || [];
+  if (!mine.length) return 0;
+  const theirs = new Set(other.categories_hierarchy || other.categories || []);
+  return mine.filter(c => theirs.has(c)).length / mine.length;
+}
+
 export async function similar(product, { maltaOnly = false } = {}) {
   const cats = [product.category, ...[...(product.categories || [])].reverse()]
-    .filter((c, i, a) => c && a.indexOf(c) === i).slice(0, 3);
+    .filter((c, i, a) => c && a.indexOf(c) === i).slice(0, 2);
+  const need = (product.categories || []).length >= 3 ? 0.6 : 1;
+  const myBrand = (product.brand || '').toLowerCase();
   const seen = new Map();
-  for (const cat of cats) {
-    const q = new URLSearchParams({ categories_tags: cat, fields: FIELDS, page_size: '40', sort_by: 'popularity_key' });
-    if (maltaOnly) q.set('countries_tags', 'en:malta');
-    const data = await getJSON(`${BASE}/api/v2/search?${q}`);
-    for (const p of data.products || []) {
-      if (p.code && p.code !== product.code && !seen.has(p.code)) seen.set(p.code, normalize(p));
+  for (const [i, cat] of cats.entries()) {
+    let list;
+    try { list = await searchCategory(cat, maltaOnly); }
+    catch (e) {
+      if (i > 0 && seen.size) break; // keep what we found
+      throw new Error(/50[23]|busy/.test(e.message) ? 'Open Food Facts limits searches to a few per minute — try again shortly' : e.message);
+    }
+    for (const p of list) {
+      if (!p.code || p.code === product.code || seen.has(p.code)) continue;
+      if (categoryMatch(product, p) < need) continue;
+      // alternatives means other brands, not the same product in another pack size
+      if (myBrand && (p.brands || '').split(',')[0].trim().toLowerCase() === myBrand) continue;
+      seen.set(p.code, normalize(p));
     }
     if (seen.size >= 12) break;
   }

@@ -1,5 +1,5 @@
 import * as D from './db.js';
-import { lookup, similar } from './off.js';
+import { lookup, similar, categoryMatch } from './off.js';
 import { score, additiveRisk } from './score.js';
 import * as P from './prices.js';
 import { priceChart, PALETTE } from './chart.js';
@@ -236,7 +236,7 @@ async function loadAlternatives(p) {
   catch (e) { out.innerHTML = `<p class="warn">Search failed: ${esc(e.message)}</p>`; btn.disabled = false; return; }
   // add your own products of the same category (they have your prices)
   for (const own of Object.values(db().products)) {
-    if (own.code !== p.code && own.category && (own.category === p.category || p.categories?.includes(own.category)) && !found.some(f => f.code === own.code)) found.push(own);
+    if (own.code !== p.code && own.categories?.length && categoryMatch(p, own) >= 0.6 && !found.some(f => f.code === own.code)) found.push(own);
   }
   found.forEach(f => { if (!db().products[f.code]) memCache[f.code] = f; });
   const mine = score(p).value ?? -1;
