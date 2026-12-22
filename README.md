@@ -44,5 +44,5 @@ Open the `https://<user>.github.io/<repo>/` link on your phone and choose "Add t
 - `js/score.js`: health score; `js/prices.js`: price analysis; `js/chart.js`: chart; `js/scanner.js`: camera
 - `js/receipts.js`: reading receipts with Claude; `js/receipt-view.js`: receipt screens
 - `vendor/html5-qrcode.min.js`: barcode library (Apache-2.0)
-- `vendor/anthropic-sdk.mjs`: Anthropic TypeScript SDK 1.24.0, bundled with esbuild (MIT)
+- `vendor/anthropic-sdk.mjs`: Anthropic TypeScript SDK 1.24.0, bundled with esbuild (Apache-2.0)
 - `sw.js`, `manifest.webmanifest`: offline use and installing on the home screen
