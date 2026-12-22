@@ -1,4 +1,4 @@
-import { db, pricesFor, parseDay, today } from './db.js';
+import { db, pricesFor, parseDay, today, HOME, storeCountry, COUNTRIES } from './db.js';
 
 const DAY = 864e5;
 const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -17,29 +17,30 @@ export function unitPrice(product, price) {
   return null;
 }
 
-// Latest known price per shop (newest entry wins).
-export function latestByStore(code) {
+// Latest known price per shop (newest entry wins), in one country (Malta unless told otherwise).
+export function latestByStore(code, country = HOME) {
   const out = new Map();
-  for (const p of pricesFor(code)) out.set(p.storeId, p);
+  for (const p of pricesFor(code, country)) out.set(p.storeId, p);
   return [...out.values()].sort((a, b) => a.price - b.price);
 }
 
 // Cheapest shop right now, preferring prices seen in the last 90 days.
-export function bestNow(code) {
-  const latest = latestByStore(code);
+export function bestNow(code, country = HOME) {
+  const latest = latestByStore(code, country);
   const recent = latest.filter(p => daysAgo(p.date) <= 90);
   return (recent.length ? recent : latest)[0] || null;
 }
 
 // Is this price a real deal compared with what you usually pay?
 export function verdict(code, entry) {
-  const all = pricesFor(code).filter(p => p.id !== entry.id && daysAgo(p.date) <= 365);
+  const country = storeCountry(entry.storeId); // compare only with prices in the same country
+  const all = pricesFor(code, country).filter(p => p.id !== entry.id && daysAgo(p.date) <= 365);
   const same = all.filter(p => p.storeId === entry.storeId);
   const base = same.length >= 3 ? same : all;
   if (base.length < 2) return { kind: 'new', text: 'Not enough history yet — keep scanning to learn the usual price.' };
   const usual = median(base.map(p => p.price));
   const diff = (entry.price - usual) / usual;
-  const where = base === same ? 'at this shop' : 'across shops';
+  const where = base === same ? 'at this shop' : `across shops in ${COUNTRIES[country] || country}`;
   const pct = Math.abs(Math.round(diff * 100));
   if (diff <= -0.1) return { kind: 'deal', usual, text: `${pct}% below the usual ${eur(usual)} ${where} — a genuine offer.` };
   if (diff >= 0.1) return { kind: 'high', usual, text: `${pct}% above the usual ${eur(usual)} ${where} — wait or buy elsewhere.` };
@@ -47,14 +48,14 @@ export function verdict(code, entry) {
 }
 
 // Average price per calendar month, across all years — shows seasonal patterns.
-export function byMonth(code) {
+export function byMonth(code, country = HOME) {
   const sums = Array.from({ length: 12 }, () => ({ n: 0, sum: 0 }));
-  for (const p of pricesFor(code)) { const m = parseDay(p.date).getMonth(); sums[m].n++; sums[m].sum += p.price; }
+  for (const p of pricesFor(code, country)) { const m = parseDay(p.date).getMonth(); sums[m].n++; sums[m].sum += p.price; }
   return sums.map((s, m) => ({ month: m, avg: s.n ? s.sum / s.n : null, n: s.n }));
 }
 
-export function stats(code) {
-  const list = pricesFor(code);
+export function stats(code, country = HOME) {
+  const list = pricesFor(code, country);
   if (!list.length) return null;
   const v = list.map(p => p.price);
   const first = parseDay(list[0].date), last = parseDay(list[list.length - 1].date);
@@ -69,8 +70,12 @@ export function usualBasket() {
 }
 
 // Plan a shopping list: cheapest shop per item, and the total if you buy everything in one shop.
+// Compare a product's price in another country with Malta: by pack price for the same product,
+// or by price per kg/L for different products. Returns the % difference (negative = cheaper there).
+export function pctVs(a, b) { return a == null || b == null || !b ? null : Math.round((a - b) / b * 100); }
+
 export function plan(items) {
-  const stores = db().stores;
+  const stores = db().stores.filter(s => s.country === HOME); // you shop in Malta
   const rows = items.map(it => {
     const latest = latestByStore(it.code);
     const best = bestNow(it.code);

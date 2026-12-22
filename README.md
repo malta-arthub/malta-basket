@@ -15,6 +15,11 @@ each shop, and plan the cheapest shopping trip.
 - **Alternatives**: products of the same category, ranked by score, with the prices you have recorded.
 - **Shopping list**: built from your *usual basket* (products you have bought). It shows the cheapest
   split across shops and the total at each single shop.
+- **Countries**: every shop is in 🇲🇹 MT (home) or 🇩🇪 DE. Deals, trends, seasons and the shopping plan
+  use Malta prices only. Under each product, a *country comparison* shows its price in Germany
+  (% cheaper or dearer than in Malta) and similar products you priced there, compared per kg or litre.
+  A product priced only in Germany shows similar products you priced in Malta. Add more countries in
+  `COUNTRIES` in `js/db.js`.
 - **Shops** can be edited. Your data stays on the phone. Use **Export backup** regularly.
 
 ## Run it locally

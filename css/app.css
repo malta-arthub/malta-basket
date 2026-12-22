@@ -130,3 +130,14 @@ nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stro
 nav a.on{color:light-dark(var(--deep),var(--lime))}
 .toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;z-index:9;max-width:90vw}
 @media (prefers-reduced-motion:no-preference){.card{transition:transform .1s}.card:active{transform:scale(.98)}}
+/* countries */
+.newshop{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end;margin-top:10px;padding:10px;border-radius:12px;background:rgba(255,255,255,.08)}
+.newshop label{color:#e6f5c8}.newshop .btn{grid-column:1/-1}
+.shops li select{width:auto;flex:none}
+.compare{background:var(--soft);border-bottom:8px solid var(--bg)}
+.compare .card{background:var(--bg)}
+.samep{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:12px}
+.samep div{display:flex;flex-direction:column}.samep b{font:700 26px "Inter Tight",sans-serif}.samep span{font-size:13.5px;color:var(--mute)}
+.diff{font-size:13.5px;font-weight:600;color:var(--mute)}
+.samep .diff{font-size:15px;padding:4px 10px;border-radius:20px;background:var(--soft)}
+.diff.cheaper{color:#1f7a45}.diff.dearer{color:#c2412d}

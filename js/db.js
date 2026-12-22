@@ -2,6 +2,12 @@
 // use Settings → Export to make a backup or move it to another device.
 const KEY = 'malta-basket.v1';
 
+// Countries you shop in. Malta is home: its prices drive deals, trends and the shopping plan.
+// Other countries are shown as a comparison. Add more codes here if you need them.
+export const COUNTRIES = { MT: 'Malta', DE: 'Germany' };
+export const HOME = 'MT';
+export const flag = cc => String.fromCodePoint(...[...cc].map(c => 0x1f1e6 + c.charCodeAt(0) - 65));
+
 const DEFAULT_STORES = [
   'Lidl', 'Pama', 'Greens', "Welbee's", 'Park Towers', 'Scotts', 'Smart Supermarket', 'Convenience Shop',
 ];
@@ -9,7 +15,7 @@ const DEFAULT_STORES = [
 function fresh() {
   return {
     version: 1,
-    stores: DEFAULT_STORES.map((name, i) => ({ id: 's' + (i + 1), name })),
+    stores: DEFAULT_STORES.map((name, i) => ({ id: 's' + (i + 1), name, country: HOME })),
     products: {},   // barcode -> product info (cached from Open Food Facts, or typed in)
     prices: [],     // {id, code, storeId, price, date 'YYYY-MM-DD', offer, bought, note}
     list: [],       // shopping list: {code, qty, done}
@@ -19,11 +25,19 @@ function fresh() {
 
 let state = load();
 
+// Older data has shops without a country: they were all in Malta.
+function migrate(data) {
+  const out = { ...fresh(), ...data };
+  out.stores = out.stores.map(s => ({ ...s, country: s.country || HOME }));
+  out.settings = { ...fresh().settings, ...out.settings };
+  return out;
+}
+
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return fresh();
-    return { ...fresh(), ...JSON.parse(raw) };
+    return migrate(JSON.parse(raw));
   } catch (e) {
     console.warn('Could not read saved data', e);
     return fresh();
@@ -41,7 +55,7 @@ export function replaceAll(data) {
   if (!data || typeof data !== 'object' || !Array.isArray(data.prices) || !data.products) {
     throw new Error('This file is not a Malta Basket backup.');
   }
-  state = { ...fresh(), ...data };
+  state = migrate(data);
   save();
 }
 
@@ -59,6 +73,9 @@ export function parseDay(s) {
 }
 
 export const storeName = id => state.stores.find(s => s.id === id)?.name ?? 'Unknown shop';
+// Prices from a removed shop count as home-country prices, as before.
+export const storeCountry = id => state.stores.find(s => s.id === id)?.country ?? HOME;
+export const storeLabel = id => { const c = storeCountry(id); return c === HOME ? storeName(id) : `${storeName(id)} ${flag(c)}`; };
 
 export function upsertProduct(p) {
   state.products[p.code] = { ...(state.products[p.code] || {}), ...p };
@@ -77,12 +94,14 @@ export function deletePrice(id) {
   save();
 }
 
-export function pricesFor(code) {
-  return state.prices.filter(p => p.code === code).sort((a, b) => a.date.localeCompare(b.date));
+// All prices of a product, oldest first. Pass a country code to keep only that country's shops.
+export function pricesFor(code, country) {
+  return state.prices.filter(p => p.code === code && (!country || storeCountry(p.storeId) === country))
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export function addStore(name) {
-  const s = { id: 's' + uid(), name };
+export function addStore(name, country = HOME) {
+  const s = { id: 's' + uid(), name, country };
   state.stores.push(s);
   save();
   return s;
@@ -91,6 +110,11 @@ export function addStore(name) {
 export function renameStore(id, name) {
   const s = state.stores.find(x => x.id === id);
   if (s) { s.name = name; save(); }
+}
+
+export function setStoreCountry(id, country) {
+  const s = state.stores.find(x => x.id === id);
+  if (s && COUNTRIES[country]) { s.country = country; save(); }
 }
 
 export function removeStore(id) {

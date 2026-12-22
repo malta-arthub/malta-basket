@@ -1,5 +1,6 @@
 import * as D from './db.js';
 import { lookup, similar, categoryMatch } from './off.js';
+const { COUNTRIES, HOME, flag } = D;
 import { score, additiveRisk } from './score.js';
 import * as P from './prices.js';
 import { priceChart, PALETTE } from './chart.js';
@@ -18,6 +19,24 @@ const keep = code => { const p = getProduct(code); if (p && !db().products[code]
 function badge(p, big = false) {
   const s = score(p);
   return `<span class="score ${s.tone}${big ? ' big' : ''}" title="${esc(s.label)}"><b>${s.value ?? '?'}</b>${big ? `<small>${esc(s.label)}</small>` : ''}</span>`;
+}
+
+// Shop picker grouped by country, e.g. "🇲🇹 Malta: Lidl, Pama…" and "🇩🇪 Germany: Aldi, Rewe…".
+function storeOptions(selected) {
+  return Object.entries(COUNTRIES).map(([cc, name]) => {
+    const list = db().stores.filter(x => x.country === cc);
+    return list.length ? `<optgroup label="${flag(cc)} ${esc(name)}">${list.map(x => `<option value="${esc(x.id)}"${x.id === selected ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : '';
+  }).join('');
+}
+const countrySelect = (id, value = HOME) => `<select id="${id}" aria-label="Country">${Object.entries(COUNTRIES).map(([cc, n]) => `<option value="${cc}"${cc === value ? ' selected' : ''}>${flag(cc)} ${cc} · ${esc(n)}</option>`).join('')}</select>`;
+
+// Cheapest recorded price per country, e.g. "🇲🇹 €3.29 Lidl · 🇩🇪 €2.49 Aldi".
+function countryPrices(code, product) {
+  return Object.keys(COUNTRIES).map(cc => {
+    const b = P.bestNow(code, cc); if (!b) return '';
+    const up = P.unitPrice(product, b.price);
+    return `<small class="best">${flag(cc)} <strong>${P.eur(b.price)}</strong> at ${esc(D.storeName(b.storeId))}${up ? ` · ${P.eur(up.value)}/${up.unit}` : ''}</small>`;
+  }).join('');
 }
 
 function toast(msg) {
@@ -52,7 +71,7 @@ function viewScan() {
   </section>
   ${recent.length ? `<section><h2>Recently priced</h2><ul class="cards">${recent.map(cardHTML).join('')}</ul></section>` : `
   <section class="tip"><h2>How it works</h2><ol>
-    <li>Scan a product in any shop — Lidl, Pama, Greens, Welbee's…</li>
+    <li>Scan a product in any shop — Lidl, Pama, Greens, Welbee's… or in Germany, to compare.</li>
     <li>Type the shelf price. Tick “offer” if it's on promotion.</li>
     <li>Over time the app tells you whether a price is a real deal, shows seasonal swings, and which shop is cheapest.</li>
     <li>Build your shopping list from products you buy and see where to shop.</li></ol></section>`}`;
@@ -70,11 +89,11 @@ function viewScan() {
 }
 
 function cardHTML(p) {
-  const best = P.bestNow(p.code);
+  const prices = countryPrices(p.code, p);
   return `<li><a class="card" href="#/p/${encodeURIComponent(p.code)}">
     <span class="thumb">${img(p.image)}</span>
     <span class="meta"><b>${esc(p.name)}</b><small>${esc([p.brand, p.quantity].filter(Boolean).join(' · '))}</small>
-    ${best ? `<small class="best">Best: <strong>${P.eur(best.price)}</strong> at ${esc(D.storeName(best.storeId))}</small>` : '<small>No price yet</small>'}</span>
+    ${prices || '<small>No price yet</small>'}</span>
     ${badge(p)}</a></li>`;
 }
 
@@ -129,10 +148,15 @@ function renderProduct(p) {
     <form id="pf" class="pricebox">
       <h2>Add today's price</h2>
       <div class="grid2">
-        <label>Shop<select id="pfStore">${st.map(x => `<option value="${esc(x.id)}"${x.id === last ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="__new">+ Add a shop…</option></select></label>
+        <label>Shop<select id="pfStore">${storeOptions(last)}<option value="__new">+ Add a shop…</option></select></label>
         <label>Price €<input id="pfPrice" inputmode="decimal" required placeholder="2.49" autocomplete="off"></label>
         <label>Date<input id="pfDate" type="date" value="${D.today()}" max="${D.today()}"></label>
         <label>Note<input id="pfNote" placeholder="optional, e.g. 2 for 1"></label>
+      </div>
+      <div id="newShop" class="newshop" hidden>
+        <label>New shop<input id="nsName2" placeholder="e.g. Aldi München or Lidl Qormi" autocomplete="off"></label>
+        <label>Country${countrySelect('nsCc2')}</label>
+        <button type="button" id="nsAdd2" class="btn">Add shop</button>
       </div>
       <div class="checks">
         <label class="chk"><input type="checkbox" id="pfOffer"> On offer / promotion</label>
@@ -143,6 +167,7 @@ function renderProduct(p) {
     </form>
   </section>
   <div id="insights"></div>
+  <div id="compare"></div>
   <section><div class="row between"><h2>Health score</h2><button id="listBtn" class="btn ghost">${inList ? '✓ On shopping list' : '+ Shopping list'}</button></div>
     ${s.value == null ? '<p>Open Food Facts has no Nutri-Score for this product yet, so no score can be calculated.</p>' : `
     <div class="bars">${s.parts.map(x => `<div class="bar"><span>${x.name}</span><i><em style="width:${x.got / x.of * 100}%"></em></i><b>${x.got}/${x.of}</b></div>`).join('')}</div>`}
@@ -159,11 +184,14 @@ function renderProduct(p) {
     <button id="altBtn" class="btn">Find alternatives</button><div id="altOut"></div></section>`;
 
   const sel = document.getElementById('pfStore');
-  sel.onchange = () => {
-    if (sel.value !== '__new') return;
-    const name = (prompt('Name of the shop (e.g. Lidl Qormi)') || '').trim();
-    if (name) { const ns = D.addStore(name); sel.insertAdjacentHTML('afterbegin', `<option value="${esc(ns.id)}">${esc(ns.name)}</option>`); sel.value = ns.id; }
-    else sel.selectedIndex = 0;
+  const newShop = document.getElementById('newShop');
+  sel.onchange = () => { newShop.hidden = sel.value !== '__new'; if (!newShop.hidden) document.getElementById('nsName2').focus(); };
+  document.getElementById('nsAdd2').onclick = () => {
+    const name = document.getElementById('nsName2').value.trim();
+    if (!name) return toast('Type the shop name');
+    const ns = D.addStore(name, document.getElementById('nsCc2').value);
+    sel.innerHTML = storeOptions(ns.id) + '<option value="__new">+ Add a shop…</option>';
+    newShop.hidden = true; document.getElementById('nsName2').value = '';
   };
   document.getElementById('pf').onsubmit = e => {
     e.preventDefault();
@@ -176,8 +204,9 @@ function renderProduct(p) {
     const saved = db().prices[db().prices.length - 1];
     const v = P.verdict(p.code, saved);
     document.getElementById('pfPrice').value = ''; document.getElementById('pfNote').value = ''; document.getElementById('pfOffer').checked = false;
-    document.getElementById('verdict').innerHTML = `<p class="verdict ${v.kind}"><b>Saved ${P.eur(saved.price)} at ${esc(D.storeName(saved.storeId))}.</b> ${esc(v.text)}</p>`;
+    document.getElementById('verdict').innerHTML = `<p class="verdict ${v.kind}"><b>Saved ${P.eur(saved.price)} at ${esc(D.storeLabel(saved.storeId))}.</b> ${esc(v.text)}</p>`;
     renderInsights(p);
+    renderCompare(p);
   };
   document.getElementById('listBtn').onclick = e => {
     keep(p.code);
@@ -187,12 +216,22 @@ function renderProduct(p) {
   };
   document.getElementById('altBtn').onclick = () => loadAlternatives(p);
   renderInsights(p);
+  renderCompare(p);
 }
 
 function renderInsights(p) {
   const box = document.getElementById('insights');
-  const entries = D.pricesFor(p.code);
-  if (!entries.length) { box.innerHTML = ''; return; }
+  const all = D.pricesFor(p.code);
+  if (!all.length) { box.innerHTML = ''; return; }
+  const entries = D.pricesFor(p.code, HOME); // deals, trends and seasons are about Malta
+  const history = `<details><summary>All ${all.length} recorded prices</summary><table class="hist"><tbody>${[...all].reverse().map(e => `<tr><td>${esc(e.date)}</td><td>${esc(D.storeLabel(e.storeId))}</td><td>${P.eur(e.price)}${e.offer ? ' <span class="tag">offer</span>' : ''}${e.note ? ` <small>${esc(e.note)}</small>` : ''}</td><td><button class="x" data-del="${esc(e.id)}" aria-label="Delete this price">✕</button></td></tr>`).join('')}</tbody></table></details>`;
+  const bindDelete = () => box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    if (confirm('Delete this price?')) { D.deletePrice(b.dataset.del); renderInsights(p); renderCompare(p); }
+  });
+  if (!entries.length) {
+    box.innerHTML = `<section class="insight"><p class="small">No price from a shop in ${flag(HOME)} ${COUNTRIES[HOME]} yet — the comparison is below.</p>${history}</section>`;
+    return bindDelete();
+  }
   const st = P.stats(p.code);
   const latest = P.latestByStore(p.code);
   const best = P.bestNow(p.code);
@@ -204,7 +243,7 @@ function renderInsights(p) {
   box.innerHTML = `
   <section class="insight">
     <div class="figs">
-      <div><small>Cheapest now</small><b>${P.eur(best.price)}</b><span>${esc(D.storeName(best.storeId))}${up ? ` · ${P.eur(up.value)}/${up.unit}` : ''}</span></div>
+      <div><small>Cheapest in ${flag(HOME)} ${COUNTRIES[HOME]}</small><b>${P.eur(best.price)}</b><span>${esc(D.storeName(best.storeId))}${up ? ` · ${P.eur(up.value)}/${up.unit}` : ''}</span></div>
       <div><small>Usual price</small><b>${P.eur(st.median)}</b><span>${st.n} price${st.n > 1 ? 's' : ''} recorded</span></div>
       <div><small>Range</small><b>${P.eur(st.min)}–${P.eur(st.max).slice(1)}</b><span>${st.spanDays} days of history</span></div>
     </div>
@@ -218,12 +257,42 @@ function renderInsights(p) {
     <p class="legend">${stores.map((s, i) => `<span><i style="background:${PALETTE[i % PALETTE.length]}"></i>${esc(D.storeName(s))}</span>`).join('')}<span><i class="filled"></i>filled dot = offer</span></p>
     ${withData.length >= 2 ? `<h2>Seasonal pattern</h2><p class="small">Average price per calendar month${st.spanDays < 300 ? ' — needs about a year of scans to be reliable' : ''}.</p>
     <div class="months">${months.map(m => `<div title="${m.n} prices"><i style="height:${m.avg ? 15 + (maxM > minM ? (m.avg - minM) / (maxM - minM) * 85 : 50) : 0}%"></i><b>${m.avg ? m.avg.toFixed(2) : ''}</b><span>${MONTHS[m.month][0]}</span></div>`).join('')}</div>` : ''}
-    <details><summary>All ${entries.length} recorded prices</summary><table class="hist"><tbody>${[...entries].reverse().map(e => `<tr><td>${esc(e.date)}</td><td>${esc(D.storeName(e.storeId))}</td><td>${P.eur(e.price)}${e.offer ? ' <span class="tag">offer</span>' : ''}${e.note ? ` <small>${esc(e.note)}</small>` : ''}</td><td><button class="x" data-del="${esc(e.id)}" aria-label="Delete this price">✕</button></td></tr>`).join('')}</tbody></table></details>
+    ${history}
   </section>`;
   priceChart(document.getElementById('chart'), entries, D.storeName);
-  box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
-    if (confirm('Delete this price?')) { D.deletePrice(b.dataset.del); renderInsights(p); }
-  });
+  bindDelete();
+}
+
+// Underneath the Malta prices: the same product and similar products you priced in another
+// country (Germany). Products of other brands count as similar when they share most of the
+// Open Food Facts category path; they are compared by price per kg or litre.
+function renderCompare(p) {
+  const box = document.getElementById('compare');
+  const homeBest = P.bestNow(p.code, HOME);
+  const similarOwn = (p.categories?.length ? Object.values(db().products) : [])
+    .filter(o => o.code !== p.code && o.categories?.length && categoryMatch(p, o) >= 0.6);
+  const blocks = Object.entries(COUNTRIES).map(([cc, name]) => {
+    // Malta itself only appears here when this product has no Malta price (e.g. scanned in Germany)
+    if (cc === HOME && homeBest) return '';
+    const ref = cc === HOME ? Object.keys(COUNTRIES).map(c => P.bestNow(p.code, c)).find(Boolean) : homeBest;
+    const refLabel = `in ${COUNTRIES[ref ? D.storeCountry(ref.storeId) : HOME]}`;
+    const refUnit = P.unitPrice(p, ref?.price);
+    const same = P.bestNow(p.code, cc);
+    const alts = similarOwn.map(o => ({ o, b: P.bestNow(o.code, cc) })).filter(x => x.b)
+      .map(x => ({ ...x, up: P.unitPrice(x.o, x.b.price) }))
+      .sort((a, b) => (a.up?.value ?? 1e9) - (b.up?.value ?? 1e9) || a.b.price - b.b.price).slice(0, 4);
+    if (!same && !alts.length) return '';
+    const diff = (pct, what) => pct == null ? '' : `<span class="diff ${pct < 0 ? 'cheaper' : pct > 0 ? 'dearer' : ''}">${pct === 0 ? 'same price' : `${Math.abs(pct)}% ${pct < 0 ? 'cheaper' : 'dearer'}`} than ${what}</span>`;
+    return `<section class="compare"><h2>${flag(cc)} In ${esc(name)}</h2>
+      ${same ? `<div class="samep"><div><small>This product</small><b>${P.eur(same.price)}</b><span>${esc(D.storeName(same.storeId))} · ${P.daysAgo(same.date) === 0 ? 'today' : P.daysAgo(same.date) + 'd ago'}${same.offer ? ' · offer' : ''}</span></div>
+        ${ref && cc !== HOME ? diff(P.pctVs(same.price, ref.price), `${P.eur(ref.price)} in ${COUNTRIES[HOME]}`) : ''}</div>` : ''}
+      ${alts.length ? `<h3>Similar products you priced in ${esc(name)}</h3><ul class="cards">${alts.map(({ o, b, up }) => `<li><a class="card" href="#/p/${encodeURIComponent(o.code)}"><span class="thumb">${img(o.image)}</span>
+        <span class="meta"><b>${esc(o.name)}</b><small>${esc([o.brand, o.quantity].filter(Boolean).join(' · '))}</small>
+        <small class="best">${flag(cc)} <strong>${P.eur(b.price)}</strong> at ${esc(D.storeName(b.storeId))}${up ? ` · ${P.eur(up.value)}/${up.unit}` : ''}</small>
+        ${up && refUnit && up.unit === refUnit.unit ? diff(P.pctVs(up.value, refUnit.value), `this product ${refLabel} per ${up.unit}`) : ''}</span>${badge(o)}</a></li>`).join('')}</ul>` : ''}
+    </section>`;
+  }).join('');
+  box.innerHTML = blocks;
 }
 
 async function loadAlternatives(p) {
@@ -247,10 +316,9 @@ async function loadAlternatives(p) {
   btn.textContent = 'Search again'; btn.disabled = false;
   if (!ranked.length) { out.innerHTML = '<p>No scored products found in this category.</p>'; return; }
   out.innerHTML = `<ul class="cards">${ranked.map(({ f, s, best }) => {
-    const up = P.unitPrice(f, best?.price);
     return `<li><a class="card" href="#/p/${encodeURIComponent(f.code)}"><span class="thumb">${img(f.image)}</span>
       <span class="meta"><b>${esc(f.name)}</b><small>${esc([f.brand, f.quantity].filter(Boolean).join(' · '))}${f.inMalta ? ' · in Malta' : ''}</small>
-      ${best ? `<small class="best">${P.eur(best.price)} at ${esc(D.storeName(best.storeId))}${up ? ` · ${P.eur(up.value)}/${up.unit}` : ''}</small>` : '<small>Not priced by you yet</small>'}
+      ${countryPrices(f.code, f) || '<small>Not priced by you yet</small>'}
       ${s > mine ? `<small class="up">+${s - mine} points better</small>` : ''}</span>${badge(f)}</a></li>`;
   }).join('')}</ul>`;
 }
@@ -329,9 +397,14 @@ function viewSettings() {
   const s = db();
   main.innerHTML = `
   <section class="hero"><h1>Shops & settings</h1></section>
-  <section><h2>Shops</h2><ul class="shops">${s.stores.map(x => `<li><input value="${esc(x.name)}" data-sid="${esc(x.id)}" aria-label="Shop name"><button class="x" data-rm="${esc(x.id)}" aria-label="Remove ${esc(x.name)}">✕</button></li>`).join('')}</ul>
-    <form id="ns" class="row"><input id="nsName" placeholder="New shop, e.g. Lidl Birkirkara" aria-label="New shop name"><button class="btn">Add shop</button></form>
-    <p class="small">Tip: add separate entries for branches if their prices differ.</p></section>
+  <section><h2>Shops</h2>
+    ${Object.entries(COUNTRIES).map(([cc, name]) => `<h3>${flag(cc)} ${esc(name)}${cc === HOME ? ' <small>home — deals, trends and shopping plan</small>' : ' <small>for comparison</small>'}</h3>
+    <ul class="shops">${s.stores.filter(x => x.country === cc).map(x => `<li><input value="${esc(x.name)}" data-sid="${esc(x.id)}" aria-label="Shop name">
+      <select data-cc="${esc(x.id)}" aria-label="Country of ${esc(x.name)}">${Object.keys(COUNTRIES).map(c => `<option value="${c}"${c === cc ? ' selected' : ''}>${flag(c)} ${c}</option>`).join('')}</select>
+      <button class="x" data-rm="${esc(x.id)}" aria-label="Remove ${esc(x.name)}">✕</button></li>`).join('') || '<li class="small">No shops yet.</li>'}</ul>`).join('')}
+    <h3>Add a shop</h3>
+    <form id="ns" class="row"><input id="nsName" placeholder="e.g. Lidl Birkirkara or Aldi Süd München" aria-label="New shop name">${countrySelect('nsCc')}<button class="btn">Add shop</button></form>
+    <p class="small">Tip: add separate entries for branches if their prices differ. Lidl in Germany is a separate shop from Lidl in Malta.</p></section>
   <section><h2>Alternatives</h2><label class="chk"><input type="checkbox" id="malta"${s.settings.maltaOnly ? ' checked' : ''}> Only suggest products listed as sold in Malta</label>
     <p class="small">Open Food Facts has fewer Maltese entries, so this may show fewer results.</p></section>
   <section><h2>Backup</h2><p class="small">Your data is stored only on this phone. Export a backup regularly, or to move it to another device.</p>
@@ -339,12 +412,13 @@ function viewSettings() {
   <section><h2>About the data</h2><p class="small">Product data and ingredients come from <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> (open database, ODbL). The health score is this app's own transparent approximation of Yuka's method (60 % Nutri-Score, 30 % additives, 10 % organic) — it is not Yuka's official score.</p>
     <button id="wipe" class="btn danger">Delete all my data</button></section>`;
   main.querySelectorAll('[data-sid]').forEach(i => i.onchange = () => { if (i.value.trim()) D.renameStore(i.dataset.sid, i.value.trim()); });
+  main.querySelectorAll('[data-cc]').forEach(c => c.onchange = () => { D.setStoreCountry(c.dataset.cc, c.value); viewSettings(); });
   main.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => {
     const used = s.prices.filter(p => p.storeId === b.dataset.rm).length;
     if (used && !confirm(`This shop has ${used} recorded prices. They will show as “Unknown shop”. Remove anyway?`)) return;
     D.removeStore(b.dataset.rm); viewSettings();
   });
-  document.getElementById('ns').onsubmit = e => { e.preventDefault(); const n = document.getElementById('nsName').value.trim(); if (n) { D.addStore(n); viewSettings(); } };
+  document.getElementById('ns').onsubmit = e => { e.preventDefault(); const n = document.getElementById('nsName').value.trim(); if (n) { D.addStore(n, document.getElementById('nsCc').value); viewSettings(); } };
   document.getElementById('malta').onchange = e => { s.settings.maltaOnly = e.target.checked; D.save(); };
   document.getElementById('exp').onclick = () => {
     const blob = new Blob([JSON.stringify(db(), null, 1)], { type: 'application/json' });
