@@ -5,6 +5,8 @@ import { score, additiveRisk } from './score.js';
 import * as P from './prices.js';
 import { priceChart, PALETTE } from './chart.js';
 import { startScanner, stopScanner } from './scanner.js';
+import * as RV from './receipt-view.js';
+import { getKey, setKey, MODEL } from './receipts.js';
 
 const { db } = D;
 const main = document.getElementById('main');
@@ -49,9 +51,13 @@ function toast(msg) {
 function route() {
   stopScanner();
   const [, view, arg] = (location.hash || '#/scan').split('/');
-  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === (view === 'p' ? 'products' : view)));
+  const tab = { p: 'products', receipts: 'scan', r: 'scan' }[view] || view;
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === tab));
   window.scrollTo(0, 0);
-  ({ scan: viewScan, p: () => viewProduct(decodeURIComponent(arg || '')), products: viewProducts, list: viewList, settings: viewSettings }[view] || viewScan)();
+  ({
+    scan: viewScan, p: () => viewProduct(decodeURIComponent(arg || '')), products: viewProducts, list: viewList, settings: viewSettings,
+    receipts: () => RV.viewReceipts(main), r: () => RV.viewReceipt(main, decodeURIComponent(arg || '')),
+  }[view] || viewScan)();
 }
 addEventListener('hashchange', route);
 const go = h => { if (location.hash === h) route(); else location.hash = h; };
@@ -68,6 +74,7 @@ function viewScan() {
       <input id="code" inputmode="numeric" pattern="[0-9]*" placeholder="…or type the barcode number" aria-label="Barcode number" autocomplete="off">
       <button class="btn">Look up</button>
     </form>
+    <a class="btn ghost big rcbtn" href="#/receipts">🧾 Read a receipt${db().receipts.some(r => r.lines.some(l => l.status === 'pending')) ? ' · lines to pair' : ''}</a>
   </section>
   ${recent.length ? `<section><h2>Recently priced</h2><ul class="cards">${recent.map(cardHTML).join('')}</ul></section>` : `
   <section class="tip"><h2>How it works</h2><ol>
@@ -405,6 +412,12 @@ function viewSettings() {
     <h3>Add a shop</h3>
     <form id="ns" class="row"><input id="nsName" placeholder="e.g. Lidl Birkirkara or Aldi Süd München" aria-label="New shop name">${countrySelect('nsCc')}<button class="btn">Add shop</button></form>
     <p class="small">Tip: add separate entries for branches if their prices differ. Lidl in Germany is a separate shop from Lidl in Malta.</p></section>
+  <section><h2>Receipt reading</h2>
+    <p class="small">Receipts are read by Claude (${MODEL}) using your own Anthropic API key, at a few cents per receipt.
+    Create a key at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> (top up some credit first).
+    The key is stored only in this browser, is never included in backups, and is sent only to Anthropic. Anyone with your unlocked phone could use it, so set a low monthly spend limit in the Anthropic console.
+    This model needs your Anthropic organisation to keep data for 30 days (the standard setting); it won't run under zero data retention.</p>
+    <form id="keyf" class="row"><input id="apiKey" type="password" autocomplete="off" placeholder="${getKey() ? 'Key saved — paste a new one to replace' : 'sk-ant-…'}" aria-label="Anthropic API key"><button class="btn">Save key</button>${getKey() ? '<button type="button" id="keyDel" class="btn ghost">Remove</button>' : ''}</form></section>
   <section><h2>Alternatives</h2><label class="chk"><input type="checkbox" id="malta"${s.settings.maltaOnly ? ' checked' : ''}> Only suggest products listed as sold in Malta</label>
     <p class="small">Open Food Facts has fewer Maltese entries, so this may show fewer results.</p></section>
   <section><h2>Backup</h2><p class="small">Your data is stored only on this phone. Export a backup regularly, or to move it to another device.</p>
@@ -419,6 +432,13 @@ function viewSettings() {
     D.removeStore(b.dataset.rm); viewSettings();
   });
   document.getElementById('ns').onsubmit = e => { e.preventDefault(); const n = document.getElementById('nsName').value.trim(); if (n) { D.addStore(n, document.getElementById('nsCc').value); viewSettings(); } };
+  document.getElementById('keyf').onsubmit = e => {
+    e.preventDefault();
+    const k = document.getElementById('apiKey').value.trim();
+    if (!/^sk-ant-/.test(k)) return toast('That does not look like an Anthropic API key (sk-ant-…)');
+    setKey(k); toast('API key saved on this phone'); viewSettings();
+  };
+  document.getElementById('keyDel')?.addEventListener('click', () => { setKey(''); toast('API key removed'); viewSettings(); });
   document.getElementById('malta').onchange = e => { s.settings.maltaOnly = e.target.checked; D.save(); };
   document.getElementById('exp').onclick = () => {
     const blob = new Blob([JSON.stringify(db(), null, 1)], { type: 'application/json' });
@@ -435,5 +455,6 @@ function viewSettings() {
   };
 }
 
+RV.setUi({ esc, img, badge, toast, go, storeOptions, countrySelect, getProduct });
 route();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

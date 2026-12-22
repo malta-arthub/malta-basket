@@ -141,3 +141,25 @@ nav a.on{color:light-dark(var(--deep),var(--lime))}
 .diff{font-size:13.5px;font-weight:600;color:var(--mute)}
 .samep .diff{font-size:15px;padding:4px 10px;border-radius:20px;background:var(--soft)}
 .diff.cheaper{color:#1f7a45}.diff.dearer{color:#c2412d}
+/* receipts */
+.rcbtn{margin-top:12px;width:100%;color:var(--lime)!important;border-color:rgba(230,245,200,.5)!important}
+.hero .btn.file{margin-top:8px}
+.thumb.rc{font-size:26px}
+.todo{color:#c2412d!important;font-weight:600}
+.rv{width:100%;border-collapse:collapse}.rv td{padding:8px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
+.rv td:first-child{width:32px}.rv td:first-child input{width:22px;height:22px;min-height:0;accent-color:var(--coral)}
+.rv td b{display:block;font-weight:600}.rv small{display:block}
+.rv .num{text-align:right;white-space:nowrap}.rv .num input{width:5.2em;text-align:right;padding:6px 8px;min-height:40px}
+.progress{height:10px;border-radius:6px;background:rgba(255,255,255,.15);overflow:hidden;margin:10px 0 4px}.progress i{display:block;height:100%;background:var(--lime)}
+.rlines{list-style:none;padding:0;margin:0}
+.rlines li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
+.rlines li div{display:flex;flex-direction:column}.rlines li>span{display:flex;align-items:center;flex:none}
+.btn.sm{min-height:36px;padding:4px 10px;font-size:14px}
+.pickbox{margin-top:14px;background:var(--bg);color:var(--ink);border-radius:16px;padding:14px}
+.pickbox p{color:var(--ink)!important;margin:10px 0 6px;font-weight:600}
+.phead.sm{grid-template-columns:auto 1fr}.phead.sm b{display:block}.phead.sm small{color:var(--mute)!important}
+.choose li{padding:0;border:0}
+.choose button{width:100%;text-align:left;display:flex;flex-direction:column;min-height:48px;padding:8px 12px;margin:4px 0;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);cursor:pointer;font:inherit}
+.choose button small{color:var(--mute)}
+.choose button.best-guess{border-color:var(--good);background:light-dark(#eaf7ef,#12301f)}
+.pickbox .btn.ghost{margin-top:8px;color:var(--ink)}

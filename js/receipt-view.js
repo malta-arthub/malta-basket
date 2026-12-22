@@ -1,0 +1,204 @@
+// Receipt screens: photograph a receipt → check the lines → pair them with products by scanning
+// at home. Pairings are remembered per chain (by article number), so later receipts fill in by themselves.
+import * as D from './db.js';
+import * as R from './receipts.js';
+import { lookup } from './off.js';
+import { eur } from './prices.js';
+import { startScanner, stopScanner } from './scanner.js';
+
+const { db, COUNTRIES, HOME, flag } = D;
+let ui; // helpers handed over by app.js (esc, img, badge, toast, go, storeOptions, countrySelect, getProduct)
+let draft = null; // a receipt that has been read but not saved yet
+export const setUi = u => { ui = u; };
+
+const fileDate = f => { const d = new Date(f.lastModified || Date.now()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const pending = r => r.lines.filter(l => l.status === 'pending');
+
+// ---------- list + new receipt ----------
+export function viewReceipts(main) {
+  const { esc } = ui;
+  const list = db().receipts;
+  const hasKey = !!R.getKey();
+  main.innerHTML = `
+  <section class="hero"><h1>Receipts</h1>
+    <p>Photograph a till receipt: all its prices are read at once. Then scan the products at home to link each line — the app remembers them, so next time most lines fill in by themselves.</p>
+    ${hasKey ? `<label class="btn big file">📷 Read a receipt<input type="file" id="rcPhoto" accept="image/*" capture="environment"></label>
+      <p class="small">The photo is sent to Anthropic's Claude to be read (costs a few cents on your API account) and is not stored in the app.</p>`
+    : `<p class="warn">To read receipts, add your Anthropic API key in <a href="#/settings">Shops & settings</a>.</p>`}
+  </section>
+  <section><h2>Your receipts</h2>
+    ${list.length ? `<ul class="cards">${list.map(r => {
+      const open = pending(r).length;
+      return `<li><a class="card" href="#/r/${esc(r.id)}"><span class="thumb rc">🧾</span><span class="meta"><b>${esc(D.storeLabel(r.storeId))}</b>
+        <small>${esc(r.date)} · ${r.lines.length} lines${r.total ? ` · ${eur(r.total)}` : ''}</small>
+        <small class="${open ? 'todo' : 'up'}">${open ? `${open} to pair` : 'all lines linked'}</small></span></a></li>`;
+    }).join('')}</ul>` : '<p class="small">No receipts yet.</p>'}
+  </section>`;
+  document.getElementById('rcPhoto')?.addEventListener('change', e => { const f = e.target.files[0]; if (f) readPhoto(main, f); });
+}
+
+async function readPhoto(main, file) {
+  const { esc } = ui;
+  main.innerHTML = `<section class="hero"><h1>Reading receipt…</h1><p class="loading">Claude is reading every line. This usually takes 20–60 seconds — keep the app open.</p></section>`;
+  try {
+    const data = await R.readReceipt(await R.photoToJpeg(file));
+    const lines = R.toLines(data);
+    if (!lines.length) throw new Error('No products were found on this photo. Try a sharper, flatter photo.');
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(data.date || '') && data.date <= D.today() ? data.date : fileDate(file);
+    draft = { data, lines, date };
+    viewReview(main);
+  } catch (e) {
+    main.innerHTML = `<section class="hero"><h1>Could not read the receipt</h1><p class="warn">${esc(e.message || e)}</p><a class="btn" href="#/receipts">Back</a></section>`;
+  }
+}
+
+// ---------- check what was read, then save ----------
+function viewReview(main) {
+  const { esc, storeOptions, countrySelect, toast, go } = ui;
+  const { data, lines, date } = draft;
+  const ck = R.chainKey(data.chain);
+  const shop = db().stores.find(s => ck && (R.chainKey(s.name).startsWith(ck) || ck.startsWith(R.chainKey(s.name))));
+  const known = l => D.getAlias(ck || R.chainKey(shop?.name), R.lineKey(l));
+  const sum = lines.reduce((a, l) => a + l.total, 0);
+  main.innerHTML = `
+  <section class="hero"><h1>Check the receipt</h1>
+    <p>${lines.length} products read${data.total ? ` · receipt total ${eur(data.total)}, lines add up to ${eur(sum)}` : ` · ${eur(sum)}`}. Correct any price that looks wrong, untick lines you don't want, then save.</p>
+    <div class="grid2">
+      <label>Shop<select id="rvStore">${storeOptions(shop?.id)}<option value="__new"${shop ? '' : ' selected'}>+ New shop…</option></select></label>
+      <label>Date<input id="rvDate" type="date" value="${esc(date)}" max="${D.today()}"></label>
+    </div>
+    <div id="rvNew" class="newshop"${shop ? ' hidden' : ''}>
+      <label>New shop<input id="rvName" value="${esc([data.chain, data.branch].filter(Boolean).join(' '))}"></label>
+      <label>Country${countrySelect('rvCc', COUNTRIES[data.country] ? data.country : HOME)}</label>
+    </div>
+    ${db().receipts.some(r => r.date === date && r.chain === ck && Math.abs(r.lines.reduce((a, l) => a + l.total, 0) - sum) < 0.05)
+      ? '<p class="warn">You already saved a receipt from this shop with the same date and amount. Saving it again would count its prices twice.</p>' : ''}
+    ${data.total && Math.abs(data.total - sum) > 0.05 ? '<p class="warn">The lines don\'t add up to the receipt total — a line may be missing or misread. Compare with the paper receipt.</p>' : ''}
+  </section>
+  <section><table class="rv"><tbody>${lines.map(l => `<tr>
+    <td><input type="checkbox" data-inc="${l.id}" checked aria-label="Include ${esc(l.name)}"></td>
+    <td><b>${esc(l.name)}</b><small>${esc(l.text)}${l.article ? ` · art. ${esc(l.article)}` : ''}${l.weightKg ? ` · ${l.weightKg} kg` : ''}${l.household ? ' · household' : ''}${known(l) ? ' · <span class="up">known ✓</span>' : ''}</small></td>
+    <td class="num">${l.qty > 1 ? `${l.qty} × ` : ''}<input data-price="${l.id}" inputmode="decimal" value="${l.price.toFixed(2)}" aria-label="Price of ${esc(l.name)}">${l.weightKg ? '<small>€/kg</small>' : ''}${l.offer ? '<small class="up">offer</small>' : ''}</td>
+  </tr>`).join('')}</tbody></table>
+  <button id="rvSave" class="btn big">Save receipt</button>
+  <p class="small">Reading this receipt cost about US$${data.costUsd.toFixed(3)} on your Anthropic account.</p></section>`;
+  const sel = document.getElementById('rvStore');
+  sel.onchange = () => { document.getElementById('rvNew').hidden = sel.value !== '__new'; };
+  document.getElementById('rvSave').onclick = () => {
+    let storeId = sel.value;
+    if (storeId === '__new') {
+      const name = document.getElementById('rvName').value.trim();
+      if (!name) return toast('Give the shop a name');
+      storeId = D.addStore(name, document.getElementById('rvCc').value).id;
+    }
+    const keep = lines.filter(l => main.querySelector(`[data-inc="${l.id}"]`).checked).map(l => {
+      const v = parseFloat(main.querySelector(`[data-price="${l.id}"]`).value.replace(',', '.'));
+      return v > 0 ? { ...l, price: Math.round(v * 100) / 100 } : l;
+    });
+    const rec = D.addReceipt({
+      storeId, chain: ck || R.chainKey(D.storeName(storeId)), date: document.getElementById('rvDate').value || date,
+      total: data.total, costUsd: data.costUsd, lines: keep,
+    });
+    // lines seen before at this chain are linked straight away
+    let auto = 0;
+    for (const l of rec.lines) {
+      const code = D.getAlias(rec.chain, R.lineKey(l));
+      if (code && ui.getProduct(code)) { link(rec, l, ui.getProduct(code), false); auto++; }
+    }
+    D.save();
+    draft = null;
+    toast(auto ? `${auto} line${auto > 1 ? 's' : ''} recognised automatically` : 'Receipt saved');
+    go('#/r/' + rec.id);
+  };
+}
+
+// Record a receipt line as a price of this product, and remember the pairing for this chain.
+function link(rec, line, product, remember = true) {
+  if (!db().products[product.code]) D.upsertProduct({ ...product, savedAt: Date.now() });
+  if (remember) D.setAlias(rec.chain, R.lineKey(line), product.code);
+  D.addPrice({ code: product.code, storeId: rec.storeId, price: line.price, date: rec.date, offer: line.offer, bought: true, note: 'receipt', receiptId: rec.id });
+  Object.assign(line, { code: product.code, status: 'linked' });
+  D.save();
+}
+
+// A product without a barcode (bakery, loose fruit): it gets its own entry, keyed by the receipt line.
+function receiptProduct(rec, l) {
+  const size = String(l.size || '').replace(',', '.').match(/([\d.]+)\s*(kg|g|ml|cl|l)\b/i);
+  return {
+    code: `r:${rec.chain}:${R.lineKey(l)}`, name: l.name, brand: '', categoryText: l.category,
+    quantity: l.weightKg ? 'sold per kg' : (l.size || ''),
+    qtyValue: l.weightKg ? 1 : size ? parseFloat(size[1]) : null, qtyUnit: l.weightKg ? 'kg' : size ? size[2].toLowerCase() : null,
+    additives: [], labels: [], categories: [], source: 'receipt',
+  };
+}
+
+// ---------- one receipt: pair lines by scanning ----------
+export function viewReceipt(main, id) {
+  const { esc, img, go, toast } = ui;
+  const rec = D.getReceipt(id);
+  if (!rec) return go('#/receipts');
+  const open = pending(rec), done = rec.lines.filter(l => l.status === 'linked');
+  main.innerHTML = `
+  <section class="hero"><h1>${esc(D.storeLabel(rec.storeId))}</h1>
+    <p>${esc(rec.date)} · ${rec.lines.length} lines${rec.total ? ` · ${eur(rec.total)}` : ''}</p>
+    <div class="progress" role="img" aria-label="${done.length} of ${rec.lines.length} lines linked"><i style="width:${rec.lines.length ? done.length / rec.lines.length * 100 : 0}%"></i></div>
+    <p class="small">${done.length} linked · ${open.length} to pair · ${rec.lines.length - done.length - open.length} skipped</p>
+    ${open.length ? `<div id="reader" class="reader"><button id="rcScan" class="btn big">Scan a product from this receipt</button></div>
+      <form id="rcManual" class="row"><input id="rcCode" inputmode="numeric" placeholder="…or type the barcode" aria-label="Barcode number" autocomplete="off"><button class="btn">Find</button></form>
+      <div id="pick"></div>` : '<p>All lines are done. 🎉</p>'}
+  </section>
+  ${open.length ? `<section><h2>To pair</h2><ul class="rlines">${open.map(l => `<li><div><b>${esc(l.name)}</b><small>${esc(l.text)} · ${l.qty > 1 ? l.qty + ' × ' : ''}${eur(l.price)}${l.weightKg ? '/kg' : ''}</small></div>
+    <span><button class="btn ghost sm" data-nobc="${l.id}">No barcode</button><button class="x" data-skip="${l.id}" aria-label="Skip ${esc(l.name)}">✕</button></span></li>`).join('')}</ul>
+    <p class="small">“No barcode” is for bakery items, loose fruit and vegetables: they are saved under the receipt name and recognised next time too. ✕ skips a line.</p></section>` : ''}
+  ${done.length ? `<section><h2>Linked</h2><ul class="cards">${done.map(l => { const p = ui.getProduct(l.code); return p ? `<li><a class="card" href="#/p/${encodeURIComponent(p.code)}"><span class="thumb">${img(p.image)}</span><span class="meta"><b>${esc(p.name)}</b><small>${esc(l.text)}</small><small class="best">${l.qty > 1 ? l.qty + ' × ' : ''}<strong>${eur(l.price)}</strong>${l.weightKg ? '/kg' : ''}${l.offer ? ' · offer' : ''}</small></span></a></li>` : ''; }).join('')}</ul></section>` : ''}
+  <section><button id="rcDel" class="btn danger">Delete this receipt and its prices</button></section>`;
+
+  main.querySelectorAll('[data-nobc]').forEach(b => b.onclick = () => {
+    const l = rec.lines.find(x => x.id === b.dataset.nobc);
+    link(rec, l, receiptProduct(rec, l)); viewReceipt(main, id);
+  });
+  main.querySelectorAll('[data-skip]').forEach(b => b.onclick = () => {
+    rec.lines.find(x => x.id === b.dataset.skip).status = 'skipped'; D.save(); viewReceipt(main, id);
+  });
+  document.getElementById('rcDel').onclick = () => {
+    if (confirm('Delete this receipt and the prices it added?')) { D.deleteReceipt(id); go('#/receipts'); }
+  };
+  document.getElementById('rcManual')?.addEventListener('submit', e => {
+    e.preventDefault();
+    const c = document.getElementById('rcCode').value.replace(/\D/g, '');
+    if (c.length >= 6) onScan(main, rec, c); else toast('Barcodes have 8 or 13 digits');
+  });
+  document.getElementById('rcScan')?.addEventListener('click', async () => {
+    try { await startScanner('reader', code => onScan(main, rec, code)); }
+    catch (e) { toast('Camera not available: ' + (e.message || e)); }
+  });
+}
+
+// After scanning: suggest the receipt lines that fit this product best.
+async function onScan(main, rec, code) {
+  const { esc, img, toast } = ui;
+  const pick = document.getElementById('pick');
+  document.getElementById('reader').innerHTML = '<p class="loading">Looking up the product…</p>';
+  let p = ui.getProduct(code);
+  if (!p) { try { p = await lookup(code); } catch { p = null; } }
+  const open = pending(rec);
+  const ranked = open.map(l => ({ l, s: p ? R.fit(p, l) : 0 })).sort((a, b) => b.s - a.s);
+  document.getElementById('reader').innerHTML = `<button id="rcScan2" class="btn big">Scan the next product</button>`;
+  document.getElementById('rcScan2').onclick = () => { viewReceipt(main, rec.id); document.getElementById('rcScan')?.click(); };
+  pick.innerHTML = `<div class="pickbox">
+    <div class="phead sm"><span class="thumb">${img(p?.image)}</span><div><b>${esc(p ? p.name : 'Unknown barcode ' + code)}</b><small>${esc(p ? [p.brand, p.quantity].filter(Boolean).join(' · ') : 'Not in Open Food Facts — it will be saved under the receipt name')}</small></div></div>
+    <p>Which receipt line is it?</p>
+    <ul class="rlines choose">${ranked.map(({ l, s }, i) => `<li><button data-line="${l.id}" class="${i === 0 && s > 0 ? 'best-guess' : ''}"><b>${esc(l.text)}</b><small>${esc(l.name)} · ${eur(l.price)}${l.weightKg ? '/kg' : ''}${i === 0 && s > 0 ? ' · best match' : ''}</small></button></li>`).join('')}</ul>
+    <button id="notHere" class="btn ghost">Not on this receipt</button></div>`;
+  pick.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  pick.querySelectorAll('[data-line]').forEach(b => b.onclick = () => {
+    const l = rec.lines.find(x => x.id === b.dataset.line);
+    const product = p || { ...receiptProduct(rec, l), code, source: 'manual' };
+    link(rec, l, product);
+    toast(`Linked: ${l.text}`);
+    viewReceipt(main, rec.id);
+  });
+  document.getElementById('notHere').onclick = () => viewReceipt(main, rec.id);
+}
+
+export { stopScanner };

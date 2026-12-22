@@ -20,6 +20,12 @@ each shop, and plan the cheapest shopping trip.
   (% cheaper or dearer than in Malta) and similar products you priced there, compared per kg or litre.
   A product priced only in Germany shows similar products you priced in Malta. Add more countries in
   `COUNTRIES` in `js/db.js`.
+- **Receipts**: photograph a till receipt and Claude (Anthropic API, your own key) reads every line.
+  Check the prices, save, then scan the products at home to link each line to its barcode (items without
+  a barcode, like bread rolls or loose fruit, get a "No barcode" button). Links are remembered per chain
+  by article number, so later receipts from the same chain fill in by themselves. Bottle deposits are
+  dropped and discounts are taken off the item above it. The API key is stored only in the phone's
+  browser and is never part of a backup. Reading costs a few cents per receipt.
 - **Shops** can be edited. Your data stays on the phone. Use **Export backup** regularly.
 
 ## Run it locally
@@ -36,5 +42,7 @@ Open the `https://<user>.github.io/<repo>/` link on your phone and choose "Add t
 - `index.html`, `css/app.css`: the page and its styling
 - `js/app.js`: the screens; `js/db.js`: storage; `js/off.js`: Open Food Facts API
 - `js/score.js`: health score; `js/prices.js`: price analysis; `js/chart.js`: chart; `js/scanner.js`: camera
+- `js/receipts.js`: reading receipts with Claude; `js/receipt-view.js`: receipt screens
 - `vendor/html5-qrcode.min.js`: barcode library (Apache-2.0)
+- `vendor/anthropic-sdk.mjs`: Anthropic TypeScript SDK 1.24.0, bundled with esbuild (MIT)
 - `sw.js`, `manifest.webmanifest`: offline use and installing on the home screen

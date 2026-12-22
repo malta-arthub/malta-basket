@@ -1,8 +1,8 @@
 // Offline support: the app shell is cached so it opens in shops with weak signal.
 // Product lookups still need the internet; products you've scanned work offline.
-const CACHE = 'malta-basket-v2';
+const CACHE = 'malta-basket-v3';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/db.js', 'js/off.js', 'js/score.js', 'js/prices.js',
-  'js/chart.js', 'js/scanner.js', 'vendor/html5-qrcode.min.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
+  'js/chart.js', 'js/scanner.js', 'js/receipts.js', 'js/receipt-view.js', 'vendor/html5-qrcode.min.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(

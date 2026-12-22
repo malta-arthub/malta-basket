@@ -1,0 +1,160 @@
+// Reading shop receipts with Claude (Anthropic API), straight from the phone.
+// Your API key is kept only in this browser (separate from backups) and sent only to Anthropic.
+// The receipt photo is sent to Anthropic to be read; the app does not store it.
+
+const KEY_STORE = 'malta-basket.apikey';
+export const MODEL = 'claude-opus-5-6';
+const PRICE_IN = 4 / 1e6, PRICE_OUT = 20 / 1e6; // US$ per token for this model (input / output)
+const MAX_EDGE = 2576; // longest image side the model reads at full detail
+
+export const getKey = () => { try { return localStorage.getItem(KEY_STORE) || ''; } catch { return ''; } };
+export const setKey = k => { try { k ? localStorage.setItem(KEY_STORE, k) : localStorage.removeItem(KEY_STORE); } catch { /* storage off */ } };
+
+// The SDK is large, so it is loaded only when a receipt is read.
+let sdk = null;
+async function client() {
+  const key = getKey();
+  if (!key) throw new Error('Add your Anthropic API key in Shops & settings first.');
+  sdk ??= (await import('../vendor/anthropic-sdk.mjs')).default;
+  return { Anthropic: sdk, api: new sdk({ apiKey: key, dangerouslyAllowBrowser: true }) };
+}
+
+// Shrink the photo to the size the model can use and encode it as JPEG (base64).
+export async function photoToJpeg(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const scale = Math.min(1, MAX_EDGE / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  const url = c.toDataURL('image/jpeg', 0.85);
+  return url.slice(url.indexOf(',') + 1);
+}
+
+const str = { type: ['string', 'null'] }, num = { type: ['number', 'null'] };
+const SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['chain', 'branch', 'country', 'date', 'total', 'lines'],
+  properties: {
+    chain: str, branch: str, country: str, date: str, total: num,
+    lines: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['kind', 'article', 'text', 'name_en', 'category', 'size', 'qty', 'unit_price', 'line_total', 'weight_kg', 'price_per_kg', 'vat'],
+        properties: {
+          kind: { type: 'string', enum: ['item', 'deposit', 'discount', 'other'] },
+          article: str, text: { type: 'string' }, name_en: { type: 'string' }, category: { type: 'string' }, size: str,
+          qty: { type: 'number' }, unit_price: { type: 'number' }, line_total: { type: 'number' },
+          weight_kg: num, price_per_kg: num, vat: str,
+        },
+      },
+    },
+  },
+};
+
+const PROMPT = `Read this supermarket receipt photo and return every purchased line, top to bottom.
+- chain: the retail chain only (e.g. "ALDI SÜD", "Lidl", "Pama"); branch: branch number or town if printed; country: ISO 2-letter code if you can tell from address, language or VAT format, else null.
+- date: the purchase date as YYYY-MM-DD if printed, else null. total: the receipt total if visible, else null.
+- One entry per printed line, in order. article: the shop's article number printed on the line (digits only), else null.
+- text: the line text exactly as printed, without the article number and price.
+- name_en: a short readable English product name, expanding abbreviations (e.g. "Bals. Creme 250ml" -> "Balsamic cream 250 ml"). Keep brand names.
+- category: a generic product type for comparing across shops and countries, in English, e.g. "UHT whole milk 3.5%", "butter", "bread roll", "bananas".
+- size: pack size as printed (e.g. "250 g", "1 kg", "500 ml"), else null.
+- qty: how many were bought on this line (usually 1; use the "2 x" multiplier if printed). unit_price: price of one item. line_total: the amount printed on the line.
+- Items sold by weight: weight_kg and price_per_kg from the extra weight line (do not output that weight line separately); otherwise null.
+- vat: the tax letter printed after the price (e.g. "A", "B"), else null.
+- kind: "deposit" for bottle deposit/Pfand lines, "discount" for discounts/coupons/Rabatt (negative amounts), "other" for non-product lines; otherwise "item".
+- Prices use the receipt's currency as plain numbers with a dot as decimal separator (1,79 -> 1.79). If a digit is unreadable, give your best reading — do not skip the line.
+Ignore headers, payment lines, totals, tax summaries and footers.`;
+
+// Send the photo to Claude and get structured receipt lines back.
+export async function readReceipt(jpegBase64) {
+  const { Anthropic, api } = await client();
+  let res;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      res = await api.beta.messages.create({
+        model: MODEL,
+        max_tokens: 16000,
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default', // if this model declines, the API retries on a fallback model
+        output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpegBase64 } },
+            { type: 'text', text: PROMPT },
+          ],
+        }],
+      });
+    } catch (e) {
+      if (e instanceof Anthropic.AuthenticationError) throw new Error('The API key was not accepted. Check it in Shops & settings.');
+      if (e instanceof Anthropic.PermissionDeniedError) throw new Error(`Anthropic refused the request: ${e.message}`);
+      if (e instanceof Anthropic.RateLimitError) throw new Error('Too many requests right now — try again in a minute.');
+      if (e instanceof Anthropic.BadRequestError) throw new Error(`Anthropic could not process this request: ${e.message}`);
+      if (e instanceof Anthropic.APIConnectionError) throw new Error('No connection to Anthropic. Check your internet and try again.');
+      if (e instanceof Anthropic.APIError) throw new Error(`Anthropic error ${e.status ?? ''}: ${e.message}`);
+      throw e;
+    }
+    if (res.stop_reason !== 'schema_enforcement_failed') break; // that one can succeed when sent again
+  }
+  if (res.stop_reason === 'refusal') throw new Error('The receipt could not be read (the request was declined). Try another photo.');
+  if (res.stop_reason === 'max_tokens') throw new Error('The receipt is too long to read in one go. Photograph it in two parts.');
+  if (res.stop_reason !== 'end_turn') throw new Error(`The receipt could not be read (${res.stop_reason}). Try again.`);
+  const text = res.content.filter(b => b.type === 'text').pop()?.text;
+  if (!text) throw new Error('No answer came back. Try again.');
+  const data = JSON.parse(text);
+  if (!Array.isArray(data.lines)) throw new Error('The answer had no receipt lines. Try a clearer photo.');
+  const u = res.usage || {};
+  data.costUsd = (u.input_tokens || 0) * PRICE_IN + (u.cache_read_input_tokens || 0) * PRICE_IN * 0.1 + (u.output_tokens || 0) * PRICE_OUT;
+  data.model = res.model;
+  return data;
+}
+
+// Turn the AI result into the app's receipt lines: repeated articles become one line with a
+// quantity, discounts are taken off the item above (and mark it as an offer), deposits are dropped.
+export function toLines(data) {
+  const out = [];
+  for (const l of data.lines) {
+    const round = v => Math.round(v * 100) / 100;
+    if (l.kind === 'deposit') continue;
+    if (l.kind === 'discount') {
+      const prev = out[out.length - 1];
+      if (prev) { prev.total = round(prev.total + l.line_total); prev.price = round(prev.total / prev.qty); prev.offer = true; }
+      continue;
+    }
+    if (l.kind !== 'item') continue;
+    const qty = l.qty > 0 ? l.qty : 1;
+    const weighed = l.weight_kg > 0 && l.price_per_kg > 0;
+    const line = {
+      article: l.article ? String(l.article).replace(/\D/g, '') || null : null,
+      text: l.text, name: l.name_en, category: l.category, size: l.size,
+      qty: weighed ? 1 : qty, total: round(l.line_total),
+      price: weighed ? round(l.price_per_kg) : round(l.unit_price || l.line_total / qty), // weighed items: price per kg
+      weightKg: weighed ? l.weight_kg : null, household: l.vat === 'B',
+      offer: false, code: null, status: 'pending',
+    };
+    const same = out.find(o => o.article && o.article === line.article && !o.weightKg && !line.weightKg && o.price === line.price);
+    if (same) { same.qty += line.qty; same.total = round(same.total + line.total); continue; }
+    out.push(line);
+  }
+  return out.map((l, i) => ({ ...l, id: 'l' + i }));
+}
+
+// Key under which a receipt line is remembered for a chain: its article number, or its text.
+export const chainKey = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+export const lineKey = l => l.article ? 'a' + l.article : 't' + chainKey(l.text);
+
+// How well a scanned product fits a receipt line (shared words, abbreviations, pack size).
+const words = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9%]+/).filter(w => w.length >= 2);
+export function fit(product, line) {
+  const a = words(`${product.name} ${product.brand} ${product.categoryText || ''}`);
+  const b = words(`${line.text} ${line.name} ${line.category}`);
+  let s = 0;
+  for (const x of b) if (a.some(y => y === x || (x.length >= 3 && y.length >= 3 && (y.startsWith(x) || x.startsWith(y))))) s += x.length > 3 ? 2 : 1;
+  const size = String(line.size || line.text).replace(',', '.').match(/([\d.]+)\s*(kg|g|ml|l)\b/i);
+  if (size && product.qtyValue && Math.abs(parseFloat(size[1]) - product.qtyValue) < 0.01) s += 3;
+  return s;
+}

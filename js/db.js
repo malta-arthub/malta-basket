@@ -19,6 +19,8 @@ function fresh() {
     products: {},   // barcode -> product info (cached from Open Food Facts, or typed in)
     prices: [],     // {id, code, storeId, price, date 'YYYY-MM-DD', offer, bought, note}
     list: [],       // shopping list: {code, qty, done}
+    receipts: [],   // photographed receipts: {id, storeId, chain, date, lines:[…], costUsd}
+    aliases: {},    // learned receipt lines per chain: {'aldi-sud': {'a330654': barcode}}
     settings: { maltaOnly: false, lastStoreId: null },
   };
 }
@@ -84,10 +86,35 @@ export function upsertProduct(p) {
 }
 
 export function addPrice(entry) {
-  state.prices.push({ id: uid(), ...entry });
+  const e = { id: uid(), ...entry };
+  state.prices.push(e);
   state.settings.lastStoreId = entry.storeId;
   save();
+  return e;
 }
+
+// ---- receipts ----
+export const getReceipt = id => state.receipts.find(r => r.id === id) || null;
+
+export function addReceipt(r) {
+  const rec = { id: 'r' + uid(), createdAt: Date.now(), ...r };
+  state.receipts.unshift(rec);
+  save();
+  return rec;
+}
+
+export function deleteReceipt(id) {
+  state.receipts = state.receipts.filter(r => r.id !== id);
+  state.prices = state.prices.filter(p => p.receiptId !== id);
+  save();
+}
+
+// Remember that a receipt line (article number or text) at a chain is a given product.
+export function setAlias(chain, key, code) {
+  (state.aliases[chain] ||= {})[key] = code;
+  save();
+}
+export const getAlias = (chain, key) => state.aliases[chain]?.[key] || null;
 
 export function deletePrice(id) {
   state.prices = state.prices.filter(p => p.id !== id);
