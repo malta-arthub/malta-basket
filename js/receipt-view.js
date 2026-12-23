@@ -132,6 +132,36 @@ function receiptProduct(rec, l) {
   };
 }
 
+// ---------- give a product saved without barcode its real barcode ----------
+export const barcodeBox = (title = '') => `<div class="pickbox bcbox">${title ? `<p>${title}</p>` : ''}
+  <div id="bcReader" class="reader"><button id="bcScan" class="btn big">📷 Scan its barcode</button></div>
+  <form id="bcForm" class="row"><input id="bcCode" inputmode="numeric" placeholder="…or type the barcode" aria-label="Barcode number" autocomplete="off"><button class="btn">Add</button></form></div>`;
+
+// Wire the box: the camera starts at once when autostart is set (the tap that opened it allows it).
+export function wireBarcodeBox(oldCode, done, autostart = false) {
+  const { toast } = ui;
+  const use = async code => {
+    document.getElementById('bcReader').innerHTML = '<p class="loading">Looking up the product…</p>';
+    let p = ui.getProduct(code);
+    if (!p) { try { p = await lookup(code); } catch { p = null; } }
+    const old = ui.getProduct(oldCode);
+    D.mergeProduct(oldCode, p || { ...old, code, source: 'manual' });
+    toast(p ? `Barcode added: ${p.name}` : 'Barcode added');
+    done(code);
+  };
+  const start = async () => {
+    try { await startScanner('bcReader', use); }
+    catch (e) { toast('Camera not available: ' + (e.message || e)); }
+  };
+  document.getElementById('bcScan').onclick = start;
+  document.getElementById('bcForm').onsubmit = e => {
+    e.preventDefault();
+    const c = document.getElementById('bcCode').value.replace(/\D/g, '');
+    if (c.length >= 6) { stopScanner(); use(c); } else toast('Barcodes have 8 or 13 digits');
+  };
+  if (autostart) start();
+}
+
 // ---------- one receipt: pair lines by scanning ----------
 const noBarcode = l => l.status === 'linked' && String(l.code).startsWith('r:');
 
@@ -166,9 +196,9 @@ export function viewReceipt(main, id) {
   ${open.length ? `<section><h2>To pair</h2><ul class="rlines">${open.map(l => `<li><div><b>${esc(l.name)}</b><small>${esc(l.text)} · ${l.qty > 1 ? l.qty + ' × ' : ''}${eur(l.price)}${l.weightKg ? '/kg' : ''}</small></div>
     <span><button class="btn ghost sm" data-nobc="${l.id}">Has no barcode</button><button class="x" data-skip="${l.id}" aria-label="Skip ${esc(l.name)}">✕</button></span></li>`).join('')}</ul>
     <p class="small">Use “Has no barcode” only for bakery items and loose fruit or vegetables: they are saved under the receipt name. ✕ skips a line (e.g. not food).</p></section>` : ''}
-  ${done.length ? `<section><h2>Linked</h2>${nb ? '<p class="small">Items marked “no barcode yet” can still get one: scan their pack above and pick the line.</p>' : ''}<ul class="cards">${done.map(l => {
+  ${done.length ? `<section><h2>Linked</h2>${nb ? '<p class="small">Tap an item marked “no barcode yet” to scan its barcode.</p>' : ''}<ul class="cards">${done.map(l => {
     const p = ui.getProduct(l.code);
-    return p ? `<li class="linked"><a class="card" href="#/p/${encodeURIComponent(p.code)}"><span class="thumb">${img(p.image)}</span><span class="meta"><b>${esc(p.name)}</b><small>${esc(l.text)}${noBarcode(l) ? ' · <span class="todo">no barcode yet</span>' : ''}</small><small class="best">${l.qty > 1 ? l.qty + ' × ' : ''}<strong>${eur(l.price)}</strong>${l.weightKg ? '/kg' : ''}${l.offer ? ' · offer' : ''}</small></span></a>
+    return p ? `<li class="linked"><a class="card" href="#/p/${encodeURIComponent(p.code)}"${noBarcode(l) ? ` data-addbc="${l.id}"` : ''}><span class="thumb">${img(p.image)}</span><span class="meta"><b>${esc(p.name)}</b><small>${esc(l.text)}${noBarcode(l) ? ' · <span class="todo">no barcode yet — tap to scan</span>' : ''}</small><small class="best">${l.qty > 1 ? l.qty + ' × ' : ''}<strong>${eur(l.price)}</strong>${l.weightKg ? '/kg' : ''}${l.offer ? ' · offer' : ''}</small></span></a>
       <button class="btn ghost sm" data-undo="${l.id}" aria-label="Undo link of ${esc(l.text)}">Undo</button></li>` : '';
   }).join('')}</ul></section>` : ''}
   <section><button id="rcDel" class="btn danger">Delete this receipt and its prices</button></section>`;
@@ -179,6 +209,16 @@ export function viewReceipt(main, id) {
   });
   main.querySelectorAll('[data-skip]').forEach(b => b.onclick = () => {
     rec.lines.find(x => x.id === b.dataset.skip).status = 'skipped'; D.save(); viewReceipt(main, id);
+  });
+  main.querySelectorAll('[data-addbc]').forEach(a => a.onclick = e => {
+    e.preventDefault();
+    const l = rec.lines.find(x => x.id === a.dataset.addbc);
+    stopScanner();
+    const li = a.closest('li');
+    li.insertAdjacentHTML('afterend', `<li class="bcslot">${barcodeBox(`Barcode for <b>${esc(l.text)}</b>`)}</li>`);
+    main.querySelectorAll('[data-addbc]').forEach(x => x.style.pointerEvents = 'none');
+    wireBarcodeBox(l.code, () => viewReceipt(main, id), true);
+    li.nextElementSibling.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
   main.querySelectorAll('[data-undo]').forEach(b => b.onclick = () => {
     unlink(rec, rec.lines.find(x => x.id === b.dataset.undo)); toast('Link undone'); viewReceipt(main, id);

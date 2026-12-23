@@ -169,3 +169,4 @@ li.linked{display:flex;gap:6px;align-items:center}li.linked .card{flex:1}
 .lastp{margin:12px 0 0;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,.1);color:#fff!important}
 .lastp b{font-size:18px}
 [hidden]{display:none!important}
+.bcbox{margin-top:12px}.bcbox .row{margin-top:10px}li.bcslot{list-style:none;margin:-4px 0 10px}li.bcslot .pickbox{border:2px solid var(--lime,#e6f5c8)}

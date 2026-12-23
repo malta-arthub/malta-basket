@@ -149,15 +149,14 @@ function renderProduct(p) {
   const lastP = D.pricesFor(p.code).pop();
   const fromRc = lastP?.receiptId ? D.getReceipt(lastP.receiptId) : null;
   const noBc = String(p.code).startsWith('r:');
-  const rcOf = noBc ? db().receipts.find(r => r.lines.some(l => l.code === p.code)) : null;
-  main.innerHTML = `
+    main.innerHTML = `
   <section class="hero prod">
     <div class="phead"><span class="thumb lg">${img(p.image)}</span>
       <div><h1>${esc(p.name)}</h1><p>${esc([p.brand, p.quantity].filter(Boolean).join(' · '))}</p>
       <p class="small">${noBc ? 'No barcode — saved from a receipt' : `Barcode ${esc(p.code)}`}${p.inMalta ? ' · sold in Malta' : ''}</p></div>
       ${badge(p, true)}</div>
     ${lastP ? `<p class="lastp">Last price: <b>${P.eur(lastP.price)}</b>${p.qtyUnit === 'kg' && p.quantity === 'sold per kg' ? '/kg' : ''} at ${esc(D.storeLabel(lastP.storeId))} on ${esc(lastP.date)}${lastP.offer ? ' · offer' : ''}${fromRc ? ` · <a href="#/r/${esc(fromRc.id)}">from receipt</a>` : ''}</p>` : ''}
-    ${noBc && rcOf ? `<p class="small">Does this item have a barcode after all? Open <a href="#/r/${esc(rcOf.id)}">the receipt</a>, scan the pack and pick this line — its prices move over to the barcode.</p>` : ''}
+    ${noBc ? RV.barcodeBox('Has this item a barcode? Scan it, and its prices move over to the real product with its rating and alternatives.') : ''}
     <form id="pf" class="pricebox">
       <h2>Add a new price</h2>
       <div class="grid2">
@@ -206,6 +205,7 @@ function renderProduct(p) {
     sel.innerHTML = storeOptions(ns.id) + '<option value="__new">+ Add a shop…</option>';
     newShop.hidden = true; document.getElementById('nsName2').value = '';
   };
+  if (noBc) RV.wireBarcodeBox(p.code, code => go('#/p/' + encodeURIComponent(code)));
   document.getElementById('pf').onsubmit = e => {
     e.preventDefault();
     const price = parseFloat(document.getElementById('pfPrice').value.replace(',', '.').replace('€', ''));
