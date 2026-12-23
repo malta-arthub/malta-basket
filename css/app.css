@@ -173,3 +173,10 @@ li.linked{display:flex;gap:6px;align-items:center}li.linked .card{flex:1}
 .edbtn{margin-top:10px}.edphoto{display:flex;gap:10px;align-items:center;flex-wrap:wrap}#ed label:not(.btn){display:block}#ed input:not([type=file]){width:100%}
 #ed input:not([type=file]){border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--bg);color:var(--ink)}
 .bkup{margin:14px 16px 0;padding:14px;border-radius:16px;background:var(--lime,#e6f5c8);color:#00463c}.bkup p{margin:0 0 10px}.bkup .btn.ghost{color:#00463c;border-color:#00463c}
+/* Same height for every field; iPhone otherwise draws selects and date fields at their own size */
+input:not([type=checkbox]):not([type=radio]):not([type=file]),select{box-sizing:border-box;height:48px;min-width:0;max-width:100%}
+select{-webkit-appearance:none;appearance:none;padding-right:34px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23667' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center}
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;width:100%;text-align:left}
+input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
+.grid2>label{min-width:0}
+.rv .num input{height:40px}
