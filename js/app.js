@@ -62,6 +62,42 @@ function route() {
 addEventListener('hashchange', route);
 const go = h => { if (location.hash === h) route(); else location.hash = h; };
 
+// ---------- backup ----------
+// On a phone the share sheet offers "Save to Files", iCloud Drive or mail; elsewhere it downloads.
+async function exportBackup() {
+  const name = `malta-basket-${D.today()}.json`;
+  const json = JSON.stringify(db(), null, 1);
+  const file = new File([json], name, { type: 'application/json' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: 'Malta Basket backup' });
+    else {
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+  } catch (e) { if (e.name === 'AbortError') return false; toast('Backup failed: ' + e.message); return false; }
+  db().settings.lastBackup = Date.now(); db().settings.backupSnooze = 0; D.save();
+  toast('Backup saved'); return true;
+}
+
+const BACKUP_DAYS = 14;
+function backupDue() {
+  const s = db(), set = s.settings, now = Date.now();
+  if (s.prices.length < 5) return null;                       // nothing much to lose yet
+  if (set.backupSnooze && set.backupSnooze > now) return null;
+  const days = set.lastBackup ? Math.floor((now - set.lastBackup) / 864e5) : null;
+  return days === null || days >= BACKUP_DAYS ? { days } : null;
+}
+const backupBanner = () => {
+  const due = backupDue(); if (!due) return '';
+  return `<section class="bkup" role="status"><p>💾 <b>${due.days === null ? 'You have never made a backup.' : `Last backup ${due.days} days ago.`}</b>
+    Your prices, receipts and photos are stored only on this phone.</p>
+    <div class="row"><button id="bkNow" class="btn">Back up now</button><button id="bkLater" class="btn ghost">In a week</button></div></section>`;
+};
+function wireBackupBanner() {
+  document.getElementById('bkNow')?.addEventListener('click', () => exportBackup().then(ok => ok && route()));
+  document.getElementById('bkLater')?.addEventListener('click', () => { db().settings.backupSnooze = Date.now() + 7 * 864e5; D.save(); route(); });
+}
+
 // ---------- scan ----------
 function viewScan() {
   const recent = [...new Set([...db().prices].reverse().map(p => p.code))].slice(0, 6).map(getProduct).filter(Boolean);
@@ -76,12 +112,14 @@ function viewScan() {
     </form>
     <a class="btn ghost big rcbtn" href="#/receipts">🧾 Read a receipt${db().receipts.some(r => r.lines.some(l => l.status === 'pending')) ? ' · lines to pair' : ''}</a>
   </section>
+  ${backupBanner()}
   ${recent.length ? `<section><h2>Recently priced</h2><ul class="cards">${recent.map(cardHTML).join('')}</ul></section>` : `
   <section class="tip"><h2>How it works</h2><ol>
     <li>Scan a product in any shop — Lidl, Pama, Greens, Welbee's… or in Germany, to compare.</li>
     <li>Type the shelf price. Tick “offer” if it's on promotion.</li>
     <li>Over time the app tells you whether a price is a real deal, shows seasonal swings, and which shop is cheapest.</li>
     <li>Build your shopping list from products you buy and see where to shop.</li></ol></section>`}`;
+  wireBackupBanner();
   document.getElementById('startCam').onclick = async () => {
     try { await startScanner('reader', code => go('#/p/' + encodeURIComponent(code))); }
     catch (e) {
@@ -465,7 +503,8 @@ function viewSettings() {
     <form id="keyf" class="row"><input id="apiKey" type="password" autocomplete="off" placeholder="${getKey() ? 'Key saved — paste a new one to replace' : 'sk-ant-…'}" aria-label="Anthropic API key"><button class="btn">Save key</button>${getKey() ? '<button type="button" id="keyDel" class="btn ghost">Remove</button>' : ''}</form></section>
   <section><h2>Alternatives</h2><label class="chk"><input type="checkbox" id="malta"${s.settings.maltaOnly ? ' checked' : ''}> Only suggest products listed as sold in Malta</label>
     <p class="small">Open Food Facts has fewer Maltese entries, so this may show fewer results.</p></section>
-  <section><h2>Backup</h2><p class="small">Your data is stored only on this phone. Export a backup regularly, or to move it to another device.</p>
+  <section><h2>Backup</h2><p class="small">Your data is stored only on this phone. Export a backup regularly, or to move it to another device. On iPhone choose “Save to Files” (iCloud Drive keeps it safe even if you lose the phone).</p>
+    <p class="small">${db().settings.lastBackup ? `Last backup: ${new Date(db().settings.lastBackup).toLocaleDateString()}` : 'No backup made yet.'}</p>
     <div class="row"><button id="exp" class="btn">Export backup</button><label class="btn ghost file">Import backup<input type="file" id="imp" accept="application/json,.json"></label></div></section>
   <section><h2>About the data</h2><p class="small">Product data and ingredients come from <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> (open database, ODbL). The health score is this app's own transparent approximation of Yuka's method (60 % Nutri-Score, 30 % additives, 10 % organic) — it is not Yuka's official score.</p>
     <button id="wipe" class="btn danger">Delete all my data</button></section>`;
@@ -485,11 +524,7 @@ function viewSettings() {
   };
   document.getElementById('keyDel')?.addEventListener('click', () => { setKey(''); toast('API key removed'); viewSettings(); });
   document.getElementById('malta').onchange = e => { s.settings.maltaOnly = e.target.checked; D.save(); };
-  document.getElementById('exp').onclick = () => {
-    const blob = new Blob([JSON.stringify(db(), null, 1)], { type: 'application/json' });
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `malta-basket-${D.today()}.json` });
-    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
+  document.getElementById('exp').onclick = () => exportBackup().then(ok => ok && viewSettings());
   document.getElementById('imp').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     try { D.replaceAll(JSON.parse(await f.text())); toast('Backup restored'); viewSettings(); }
