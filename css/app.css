@@ -163,3 +163,9 @@ nav a.on{color:light-dark(var(--deep),var(--lime))}
 .choose button small{color:var(--mute)}
 .choose button.best-guess{border-color:var(--good);background:light-dark(#eaf7ef,#12301f)}
 .pickbox .btn.ghost{margin-top:8px;color:var(--ink)}
+.howto{margin:12px 0 0;padding-left:1.3em;color:#cfe3dc}.howto li{margin:2px 0}
+.pickbox p.sub{font-weight:400;color:var(--mute)!important;margin-top:12px}
+li.linked{display:flex;gap:6px;align-items:center}li.linked .card{flex:1}
+.lastp{margin:12px 0 0;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,.1);color:#fff!important}
+.lastp b{font-size:18px}
+[hidden]{display:none!important}

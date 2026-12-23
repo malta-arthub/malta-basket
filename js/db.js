@@ -115,6 +115,27 @@ export function setAlias(chain, key, code) {
   save();
 }
 export const getAlias = (chain, key) => state.aliases[chain]?.[key] || null;
+export function removeAlias(chain, key) {
+  if (state.aliases[chain]) { delete state.aliases[chain][key]; save(); }
+}
+
+// A product saved from a receipt without barcode later gets its real barcode: move its prices,
+// list entries, receipt links and learned receipt lines over to the barcode product.
+export function mergeProduct(oldCode, product) {
+  if (oldCode === product.code) return;
+  const old = state.products[oldCode];
+  state.products[product.code] = { ...(state.products[product.code] || {}), ...product, savedAt: Date.now() };
+  for (const p of state.prices) if (p.code === oldCode) p.code = product.code;
+  for (const r of state.receipts) for (const l of r.lines) if (l.code === oldCode) l.code = product.code;
+  for (const chain of Object.values(state.aliases)) for (const k in chain) if (chain[k] === oldCode) chain[k] = product.code;
+  const inList = state.list.find(x => x.code === oldCode);
+  if (inList) {
+    if (state.list.some(x => x.code === product.code)) state.list = state.list.filter(x => x !== inList);
+    else inList.code = product.code;
+  }
+  if (old) delete state.products[oldCode];
+  save();
+}
 
 export function deletePrice(id) {
   state.prices = state.prices.filter(p => p.id !== id);

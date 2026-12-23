@@ -146,14 +146,20 @@ function renderProduct(p) {
   const st = db().stores;
   const last = db().settings.lastStoreId;
   const inList = db().list.some(x => x.code === p.code);
+  const lastP = D.pricesFor(p.code).pop();
+  const fromRc = lastP?.receiptId ? D.getReceipt(lastP.receiptId) : null;
+  const noBc = String(p.code).startsWith('r:');
+  const rcOf = noBc ? db().receipts.find(r => r.lines.some(l => l.code === p.code)) : null;
   main.innerHTML = `
   <section class="hero prod">
     <div class="phead"><span class="thumb lg">${img(p.image)}</span>
       <div><h1>${esc(p.name)}</h1><p>${esc([p.brand, p.quantity].filter(Boolean).join(' · '))}</p>
-      <p class="small">Barcode ${esc(p.code)}${p.inMalta ? ' · sold in Malta' : ''}</p></div>
+      <p class="small">${noBc ? 'No barcode — saved from a receipt' : `Barcode ${esc(p.code)}`}${p.inMalta ? ' · sold in Malta' : ''}</p></div>
       ${badge(p, true)}</div>
+    ${lastP ? `<p class="lastp">Last price: <b>${P.eur(lastP.price)}</b>${p.qtyUnit === 'kg' && p.quantity === 'sold per kg' ? '/kg' : ''} at ${esc(D.storeLabel(lastP.storeId))} on ${esc(lastP.date)}${lastP.offer ? ' · offer' : ''}${fromRc ? ` · <a href="#/r/${esc(fromRc.id)}">from receipt</a>` : ''}</p>` : ''}
+    ${noBc && rcOf ? `<p class="small">Does this item have a barcode after all? Open <a href="#/r/${esc(rcOf.id)}">the receipt</a>, scan the pack and pick this line — its prices move over to the barcode.</p>` : ''}
     <form id="pf" class="pricebox">
-      <h2>Add today's price</h2>
+      <h2>Add a new price</h2>
       <div class="grid2">
         <label>Shop<select id="pfStore">${storeOptions(last)}<option value="__new">+ Add a shop…</option></select></label>
         <label>Price €<input id="pfPrice" inputmode="decimal" required placeholder="2.49" autocomplete="off"></label>
