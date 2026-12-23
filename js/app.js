@@ -113,7 +113,7 @@ function viewScan() {
     <a class="btn ghost big rcbtn" href="#/receipts">🧾 Read a receipt${db().receipts.some(r => r.lines.some(l => l.status === 'pending')) ? ' · lines to pair' : ''}</a>
   </section>
   ${backupBanner()}
-  ${recent.length ? `<section><h2>Recently priced</h2><ul class="cards">${recent.map(cardHTML).join('')}</ul></section>` : `
+  ${recent.length ? `<section><h2>Recently priced</h2><ul class="cards">${recent.map(p => cardHTML(p)).join('')}</ul></section>` : `
   <section class="tip"><h2>How it works</h2><ol>
     <li>Scan a product in any shop — Lidl, Pama, Greens, Welbee's… or in Germany, to compare.</li>
     <li>Type the shelf price. Tick “offer” if it's on promotion.</li>
@@ -133,8 +133,12 @@ function viewScan() {
   };
 }
 
-function cardHTML(p) {
-  const prices = countryPrices(p.code, p);
+// With shopId: show the latest price at that shop instead of the best price per country.
+function cardHTML(p, shopId) {
+  const at = shopId ? D.pricesFor(p.code).filter(x => x.storeId === shopId).pop() : null;
+  const up = at && P.unitPrice(p, at.price);
+  const prices = at ? `<small class="best">${flag(D.storeCountry(shopId))} <strong>${P.eur(at.price)}</strong> on ${esc(at.date)}${at.offer ? ' · offer' : ''}${up ? ` · ${P.eur(up.value)}/${up.unit}` : ''}</small>`
+    : countryPrices(p.code, p);
   return `<li><a class="card" href="#/p/${encodeURIComponent(p.code)}">
     <span class="thumb">${img(p.image)}</span>
     <span class="meta"><b>${esc(p.name)}</b><small>${esc([p.brand, p.quantity].filter(Boolean).join(' · '))}</small>
@@ -418,16 +422,30 @@ function viewProducts() {
   const all = Object.values(db().products);
   main.innerHTML = `<section class="hero"><h1>My products</h1><p>${all.length} product${all.length === 1 ? '' : 's'} scanned, ${db().prices.length} prices recorded.</p>
     <div class="row"><input id="q" type="search" placeholder="Search name or brand" aria-label="Search products">
-    <select id="sort" aria-label="Sort"><option value="recent">Recent</option><option value="name">Name</option><option value="score">Best score</option></select></div></section>
+    <select id="sort" aria-label="Sort"><option value="recent">Recent</option><option value="name">Name</option><option value="score">Best score</option><option value="shop">Shop</option></select></div></section>
     <section><ul class="cards" id="plist"></ul></section>`;
   const draw = () => {
     const q = document.getElementById('q').value.toLowerCase();
     const sort = document.getElementById('sort').value;
+    if (db().settings.productSort !== sort) { db().settings.productSort = sort; D.save(); }
     const lastSeen = c => Math.max(db().products[c].savedAt || 0, ...D.pricesFor(c).map(x => D.parseDay(x.date).getTime()));
     const items = all.filter(p => (p.name + ' ' + (p.brand || '')).toLowerCase().includes(q))
       .sort(sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : sort === 'score' ? (a, b) => (score(b).value ?? -1) - (score(a).value ?? -1) : (a, b) => lastSeen(b.code) - lastSeen(a.code));
-    document.getElementById('plist').innerHTML = items.map(cardHTML).join('') || '<li class="empty">Nothing here yet — scan your first product.</li>';
+    const list = document.getElementById('plist');
+    if (sort === 'shop') {
+      // One group per shop (home country first, then by name); a product priced at several shops shows in each.
+      const byName = (a, b) => a.name.localeCompare(b.name);
+      const shops = [...db().stores].sort((a, b) => (D.storeCountry(a.id) !== HOME) - (D.storeCountry(b.id) !== HOME) || a.name.localeCompare(b.name));
+      const groups = shops.map(st => ({ st, ps: items.filter(p => D.pricesFor(p.code).some(x => x.storeId === st.id)).sort(byName) })).filter(g => g.ps.length);
+      const none = items.filter(p => !D.pricesFor(p.code).length).sort(byName);
+      list.innerHTML = groups.map(g => `<li class="grouph"><h2>${esc(D.storeLabel(g.st.id))} <small>${g.ps.length}</small></h2></li>${g.ps.map(p => cardHTML(p, g.st.id)).join('')}`).join('')
+        + (none.length ? `<li class="grouph"><h2>No price yet <small>${none.length}</small></h2></li>${none.map(p => cardHTML(p)).join('')}` : '')
+        || '<li class="empty">Nothing here yet — scan your first product.</li>';
+      return;
+    }
+    list.innerHTML = items.map(p => cardHTML(p)).join('') || '<li class="empty">Nothing here yet — scan your first product.</li>';
   };
+  document.getElementById('sort').value = db().settings.productSort || 'recent';
   document.getElementById('q').oninput = draw;
   document.getElementById('sort').onchange = draw;
   draw();

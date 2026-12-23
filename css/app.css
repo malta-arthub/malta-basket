@@ -180,3 +180,4 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;width:100
 input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
 .grid2>label{min-width:0}
 .rv .num input{height:40px}
+.grouph{list-style:none}.grouph h2{margin:14px 0 2px;font-size:18px}.grouph h2 small{font-weight:400;color:var(--mute);font-size:14px}
