@@ -20,13 +20,13 @@ async function client() {
 }
 
 // Shrink the photo to the size the model can use and encode it as JPEG (base64).
-export async function photoToJpeg(file) {
+export async function photoToJpeg(file, maxEdge = MAX_EDGE, quality = 0.85) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-  const scale = Math.min(1, MAX_EDGE / Math.max(bmp.width, bmp.height));
+  const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
   c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  const url = c.toDataURL('image/jpeg', 0.85);
+  const url = c.toDataURL('image/jpeg', quality);
   return url.slice(url.indexOf(',') + 1);
 }
 

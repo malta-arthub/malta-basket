@@ -6,12 +6,12 @@ import * as P from './prices.js';
 import { priceChart, PALETTE } from './chart.js';
 import { startScanner, stopScanner } from './scanner.js';
 import * as RV from './receipt-view.js';
-import { getKey, setKey, MODEL } from './receipts.js';
+import { getKey, setKey, MODEL, photoToJpeg } from './receipts.js';
 
 const { db } = D;
 const main = document.getElementById('main');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const img = url => /^https:\/\//.test(url || '') ? `<img src="${esc(url)}" alt="" loading="lazy">` : '<span class="noimg" aria-hidden="true">🛒</span>';
+const img = url => /^(https:\/\/|data:image\/jpeg;base64,[A-Za-z0-9+/=]+$)/.test(url || '') ? `<img src="${esc(url)}" alt="" loading="lazy">` : '<span class="noimg" aria-hidden="true">🛒</span>';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const memCache = {}; // products seen (e.g. alternatives) but not yet saved to your list
 
@@ -141,6 +141,33 @@ function notFound(code, why) {
   };
 }
 
+// Edit a product's name, brand, size and photo. Kept in the local database; marked as edited
+// so the user's own version always wins.
+function wireEdit(p) {
+  const f = document.getElementById('ed'), btn = document.getElementById('edBtn');
+  let photo = p.image || '';
+  btn.onclick = () => { f.hidden = false; btn.hidden = true; document.getElementById('edName').focus(); };
+  document.getElementById('edCancel').onclick = () => { f.hidden = true; btn.hidden = false; };
+  document.getElementById('edPhoto').onchange = async e => {
+    const file = e.target.files[0]; if (!file) return;
+    try { photo = 'data:image/jpeg;base64,' + await photoToJpeg(file, 480, 0.75); document.getElementById('edThumb').innerHTML = img(photo); }
+    catch { toast('Could not read this photo'); }
+  };
+  const rm = document.getElementById('edNoPhoto');
+  if (rm) rm.onclick = () => { photo = ''; document.getElementById('edThumb').innerHTML = img(''); };
+  f.onsubmit = e => {
+    e.preventDefault();
+    const qty = document.getElementById('edQty').value.trim();
+    const m = qty.replace(',', '.').match(/([\d.]+)\s*(kg|g|ml|cl|l)\b/i);
+    D.upsertProduct({
+      code: p.code, name: document.getElementById('edName').value.trim() || p.name, brand: document.getElementById('edBrand').value.trim(),
+      quantity: qty, qtyValue: m ? parseFloat(m[1]) : (qty ? p.qtyValue : null), qtyUnit: m ? m[2].toLowerCase() : (qty ? p.qtyUnit : null),
+      image: photo, edited: true, savedAt: Date.now(),
+    });
+    toast('Saved'); route();
+  };
+}
+
 function renderProduct(p) {
   const s = score(p);
   const st = db().stores;
@@ -155,6 +182,17 @@ function renderProduct(p) {
       <div><h1>${esc(p.name)}</h1><p>${esc([p.brand, p.quantity].filter(Boolean).join(' · '))}</p>
       <p class="small">${noBc ? 'No barcode — saved from a receipt' : `Barcode ${esc(p.code)}`}${p.inMalta ? ' · sold in Malta' : ''}</p></div>
       ${badge(p, true)}</div>
+    <button id="edBtn" class="btn ghost sm edbtn">✏️ Edit name &amp; photo</button>
+    <form id="ed" class="pickbox stack" hidden>
+      <div class="edphoto"><span class="thumb lg" id="edThumb">${img(p.image)}</span>
+        <label class="btn ghost sm">📷 ${p.image ? 'New photo' : 'Take a photo'}<input id="edPhoto" type="file" accept="image/*" capture="environment" hidden></label>
+        ${p.image ? '<button type="button" id="edNoPhoto" class="btn ghost sm">Remove photo</button>' : ''}</div>
+      <label>Name<input id="edName" required value="${esc(p.name)}"></label>
+      <label>Brand<input id="edBrand" value="${esc(p.brand || '')}" placeholder="optional"></label>
+      <label>Size<input id="edQty" value="${esc(p.quantity || '')}" placeholder="e.g. 500 g or 1.5 l"></label>
+      <div class="row"><button class="btn">Save</button><button type="button" id="edCancel" class="btn ghost">Cancel</button></div>
+      <p class="small">Saved on this phone and in your backups.</p>
+    </form>
     ${lastP ? `<p class="lastp">Last price: <b>${P.eur(lastP.price)}</b>${p.qtyUnit === 'kg' && p.quantity === 'sold per kg' ? '/kg' : ''} at ${esc(D.storeLabel(lastP.storeId))} on ${esc(lastP.date)}${lastP.offer ? ' · offer' : ''}${fromRc ? ` · <a href="#/r/${esc(fromRc.id)}">from receipt</a>` : ''}</p>` : ''}
     ${noBc ? RV.barcodeBox('Has this item a barcode? Scan it, and its prices move over to the real product with its rating and alternatives.') : ''}
     <form id="pf" class="pricebox">
@@ -205,6 +243,7 @@ function renderProduct(p) {
     sel.innerHTML = storeOptions(ns.id) + '<option value="__new">+ Add a shop…</option>';
     newShop.hidden = true; document.getElementById('nsName2').value = '';
   };
+  wireEdit(p);
   if (noBc) RV.wireBarcodeBox(p.code, code => go('#/p/' + encodeURIComponent(code)));
   document.getElementById('pf').onsubmit = e => {
     e.preventDefault();
