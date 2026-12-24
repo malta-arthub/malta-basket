@@ -455,33 +455,45 @@ function viewProducts() {
 function viewList() {
   const list = db().list.filter(x => getProduct(x.code));
   const basket = P.usualBasket().filter(b => !list.some(l => l.code === b.code) && getProduct(b.code));
-  const pl = P.plan(list.filter(x => !x.done));
+  const set = db().settings;
+  const ccs = Object.keys(COUNTRIES).filter(cc => db().stores.some(st => st.country === cc));
+  const cc = ccs.includes(set.listCountry) ? set.listCountry : (ccs.includes(HOME) ? HOME : ccs[0] || HOME);
+  const useSimilar = set.listSimilar !== false;
+  const pl = P.plan(list.filter(x => !x.done), { country: cc, similar: useSimilar });
+  const rowOf = code => pl.rows.find(r => r.code === code);
   const bestOne = pl.oneStop.find(s => s.missing === 0);
+  const subNote = o => o?.sub ? ` <span class="subst">similar: ${esc(o.sub.name)}${o.sub.quantity ? ` (${esc(o.sub.quantity)})` : ''} at ${P.eur(o.paid)}${Math.abs(o.paid - o.price) > 0.005 ? ' — price scaled to your size' : ''}</span>` : '';
   main.innerHTML = `
   <section class="hero"><h1>Shopping list</h1>
     ${list.length ? `<p>${list.length} item${list.length > 1 ? 's' : ''}. Tick them off while you shop.</p>` : '<p>Add products from your usual basket below, or from any product page.</p>'}
     <form id="addf" class="row"><input id="addq" list="allp" placeholder="Add a product you've scanned…" aria-label="Add product"><datalist id="allp">${Object.values(db().products).map(p => `<option value="${esc(p.name)}${p.brand ? ' – ' + esc(p.brand) : ''}">`).join('')}</datalist><button class="btn">Add</button></form>
   </section>
   ${list.length ? `<section><ul class="litems">${list.map(it => {
-    const p = getProduct(it.code), b = P.bestNow(it.code);
-    return `<li class="${it.done ? 'done' : ''}"><label class="chk"><input type="checkbox" data-done="${esc(it.code)}"${it.done ? ' checked' : ''}><span><a href="#/p/${encodeURIComponent(it.code)}">${esc(p.name)}</a><small>${esc(p.brand || '')}${p.brand && b ? ' · ' : ''}${b ? `best ${P.eur(b.price)} at ${esc(D.storeName(b.storeId))}` : (p.brand ? ' · ' : '') + 'no price yet'}</small></span></label>
+    const p = getProduct(it.code), b = rowOf(it.code)?.best;
+    return `<li class="${it.done ? 'done' : ''}"><label class="chk"><input type="checkbox" data-done="${esc(it.code)}"${it.done ? ' checked' : ''}><span><a href="#/p/${encodeURIComponent(it.code)}">${esc(p.name)}</a><small>${esc(p.brand || '')}${p.brand ? ' · ' : ''}${b ? `best ${P.eur(b.price)} at ${esc(D.storeName(b.storeId))}${b.sub ? ' (similar)' : ''}` : it.done ? '' : `no price in ${esc(COUNTRIES[cc])} yet`}</small></span></label>
     <span class="qty"><button data-q="-1" data-c="${esc(it.code)}" aria-label="Less">−</button><b>${it.qty}</b><button data-q="1" data-c="${esc(it.code)}" aria-label="More">+</button></span></li>`;
   }).join('')}</ul>
   ${list.some(x => x.done) ? '<button id="clearDone" class="btn ghost">Remove ticked items</button>' : ''}</section>` : ''}
   ${pl.rows.length ? `<section class="insight"><h2>Where to shop</h2>
+    <div class="row plopts">${ccs.length > 1 ? `<select id="plCc" aria-label="Country you shop in">${ccs.map(c => `<option value="${c}"${c === cc ? ' selected' : ''}>${flag(c)} Shopping in ${esc(COUNTRIES[c])}</option>`).join('')}</select>` : ''}
+      <label class="chk"><input type="checkbox" id="plSim"${useSimilar ? ' checked' : ''}> Use similar products when a shop has no price for an item</label></div>
+    <h3>Your basket at each shop</h3>
+    <div class="cmp">${pl.oneStop.map((s, i) => `<div class="cmprow${i === 0 && !s.missing ? ' win' : ''}"><span>${esc(s.store.name)}</span><i><em style="width:${s.covered / pl.rows.length * 100}%"></em></i><b>${P.eur(s.total)}</b><small>${s.missing ? `${s.missing} of ${pl.rows.length} item${pl.rows.length > 1 ? 's' : ''} without price` : 'all items priced'}${s.subs ? ` · ${s.subs} as similar product` : ''}</small></div>`).join('') || '<p class="small">No prices from these shops yet.</p>'}</div>
     <div class="figs">
       <div><small>Cheapest split</small><b>${P.eur(pl.splitTotal)}</b><span>${pl.split.length} shop${pl.split.length === 1 ? '' : 's'}${pl.unknown ? `, ${pl.unknown} item${pl.unknown > 1 ? 's' : ''} unpriced` : ''}</span></div>
       ${bestOne ? `<div><small>Best single shop</small><b>${P.eur(bestOne.total)}</b><span>${esc(bestOne.store.name)} · you'd save ${P.eur(bestOne.total - pl.splitTotal)} by splitting</span></div>` : ''}
     </div>
-    ${pl.split.map(g => `<h3>${esc(D.storeName(g.storeId))} <small>${P.eur(g.total)}</small></h3><ul class="plain">${g.items.map(r => `<li>${r.qty} × ${esc(getProduct(r.code).name)} <b>${P.eur(r.best.price * r.qty)}</b></li>`).join('')}</ul>`).join('')}
-    <h3>Everything in one shop</h3>
-    <div class="cmp">${pl.oneStop.map((s, i) => `<div class="cmprow${i === 0 && !s.missing ? ' win' : ''}"><span>${esc(s.store.name)}</span><i><em style="width:${s.covered / pl.rows.length * 100}%"></em></i><b>${P.eur(s.total)}</b><small>${s.missing ? `${s.missing} item${s.missing > 1 ? 's' : ''} without price` : 'all items priced'}</small></div>`).join('')}</div>
-    <p class="small">Uses the latest price you recorded per shop (prices older than 90 days only if nothing newer).</p></section>` : ''}
+    <h3>Cheapest: buy each item here</h3>
+    ${pl.split.map(g => `<h4>${esc(D.storeName(g.storeId))} <small>${P.eur(g.total)}</small></h4><ul class="plain">${g.items.map(r => `<li><span>${r.qty} × ${esc(getProduct(r.code).name)}${subNote(r.best)}</span> <b>${P.eur(r.best.price * r.qty)}</b></li>`).join('')}</ul>`).join('')}
+    ${pl.unknown ? `<p class="small">No price yet in ${esc(COUNTRIES[cc])}: ${pl.rows.filter(r => !r.best).map(r => esc(getProduct(r.code).name)).join(', ')}.</p>` : ''}
+    <p class="small">Uses the latest price you recorded at each shop; prices from the last 90 days come first. A similar product is one from the same category; with known sizes its price is scaled to your item's size.</p></section>` : ''}
   <section><h2>Your usual basket</h2>
     ${basket.length ? `<p class="small">Products you've marked as bought, most frequent first.</p><ul class="chips add">${basket.map(b => `<li><button data-add="${esc(b.code)}">+ ${esc(getProduct(b.code).name)} <small>${b.times}×</small></button></li>`).join('')}</ul>
     <button id="addAll" class="btn ghost">Add all ${basket.length}</button>` : '<p class="small">Every time you save a price with “I bought it” ticked, the product joins your usual basket.</p>'}
   </section>`;
 
+  document.getElementById('plCc')?.addEventListener('change', e => { set.listCountry = e.target.value; D.save(); viewList(); });
+  document.getElementById('plSim')?.addEventListener('change', e => { set.listSimilar = e.target.checked; D.save(); viewList(); });
   main.querySelectorAll('[data-done]').forEach(c => c.onchange = () => { D.setListItem(c.dataset.done, { done: c.checked }); viewList(); });
   main.querySelectorAll('[data-q]').forEach(b => b.onclick = () => {
     const it = db().list.find(x => x.code === b.dataset.c); const q = it.qty + Number(b.dataset.q);
