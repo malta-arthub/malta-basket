@@ -69,6 +69,7 @@ function viewPrepare(main) {
         ${i > 0 ? `<button class="btn ghost sm" data-up="${i}" aria-label="Move part ${i + 1} up">↑ Up</button>` : ''}
         <button class="btn ghost sm" data-del="${i}" aria-label="Remove part ${i + 1}">✕ Remove</button></div></li>`).join('')}</ol>
     ${pickers(true)}
+    <label class="chk"><input type="checkbox" id="rcCareful"${R.getMode() === 'careful' ? ' checked' : ''}> Careful reading — slower, for faded or crumpled receipts</label>
     <button id="rcGo" class="btn big go">Read receipt${parts.length > 1 ? ` (${parts.length} parts)` : ''}</button>
     <button id="rcCancel" class="btn ghost">Cancel</button>
     ${mb > 25 ? '<p class="warn">These files are very large. Use fewer or smaller files (PDFs over 25 MB are refused).</p>' : ''}
@@ -82,17 +83,26 @@ function viewPrepare(main) {
     parts.length ? viewPrepare(main) : viewReceipts(main);
   });
   document.getElementById('rcCancel').onclick = () => { clearParts(); viewReceipts(main); };
+  document.getElementById('rcCareful').onchange = e => R.setMode(e.target.checked ? 'careful' : 'fast');
   document.getElementById('rcGo').onclick = () => { if (mb > 25) toast('Too large — remove a file first'); else readParts(main); };
 }
 const clearParts = () => { parts.forEach(p => p.url && URL.revokeObjectURL(p.url)); parts = []; };
 
 async function readParts(main) {
   const { esc } = ui;
-  main.innerHTML = `<section class="hero"><h1>Reading receipt…</h1><p class="loading">Claude is reading every line. This usually takes 20–60 seconds${parts.length > 1 ? ' (a bit longer for several parts)' : ''} — keep the app open.</p></section>`;
+  main.innerHTML = `<section class="hero"><h1>Reading receipt…</h1>
+    <p class="loading" id="rdState">Sending the picture${parts.length > 1 ? 's' : ''}…</p>
+    <p class="rdcount"><b id="rdLines">0</b> lines read · <span id="rdTime">0:00</span></p>
+    <p class="small">Keep the app open and the screen on until it's done — switching apps or locking the phone stops the reading.</p></section>`;
+  const t0 = Date.now(), $ = id => document.getElementById(id);
+  const tick = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); if ($('rdTime')) $('rdTime').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 1000);
+  let lock = null;
+  try { lock = await navigator.wakeLock?.request('screen'); } catch { /* not supported or refused */ }
   try {
     const payload = [];
     for (const p of parts) payload.push(p.kind === 'pdf' ? { kind: 'pdf', data: await R.fileToBase64(p.file) } : { kind: 'image', data: await R.photoToJpeg(p.file, undefined, 0.85, p.rot) });
-    const data = await R.readReceipt(payload);
+    $('rdState').textContent = 'Claude is reading the receipt…';
+    const data = await R.readReceipt(payload, n => { if ($('rdLines')) $('rdLines').textContent = n; if (n && $('rdState')) $('rdState').textContent = 'Reading the lines…'; });
     const lines = R.toLines(data);
     if (!lines.length) throw new Error('No products were found. Try a sharper, flatter photo, cropped to the receipt.');
     const date = /^\d{4}-\d{2}-\d{2}$/.test(data.date || '') && data.date <= D.today() ? data.date : fileDate(parts[0].file);
@@ -103,6 +113,9 @@ async function readParts(main) {
     main.innerHTML = `<section class="hero"><h1>Could not read the receipt</h1><p class="warn">${esc(e.message || e)}</p>
       <button id="rcAgain" class="btn">Back to the pictures</button> <a class="btn ghost" href="#/receipts">Start over</a></section>`;
     document.getElementById('rcAgain').onclick = () => viewPrepare(main);
+  } finally {
+    clearInterval(tick);
+    lock?.release().catch(() => {});
   }
 }
 

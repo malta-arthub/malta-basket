@@ -16,7 +16,8 @@ async function client() {
   const key = getKey();
   if (!key) throw new Error('Add your Anthropic API key in Shops & settings first.');
   sdk ??= (await import('../vendor/anthropic-sdk.mjs')).default;
-  return { Anthropic: sdk, api: new sdk({ apiKey: key, dangerouslyAllowBrowser: true }) };
+  // One retry at most and a 5-minute cap, so a stuck request fails instead of hanging for many minutes.
+  return { Anthropic: sdk, api: new sdk({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 1, timeout: 5 * 60 * 1000 }) };
 }
 
 // Shrink the photo to the size the model can use and encode it as JPEG (base64).
@@ -82,7 +83,12 @@ export const fileToBase64 = file => new Promise((ok, fail) => {
 
 // parts: [{ kind: 'image', data: base64 JPEG } | { kind: 'pdf', data: base64 PDF }] — one receipt,
 // possibly photographed in several overlapping parts (top to bottom).
-export async function readReceipt(parts) {
+// Reading mode: 'fast' (default) or 'careful' (more thinking, slower; for hard-to-read receipts).
+export const getMode = () => localStorage.getItem('malta-basket.readmode') === 'careful' ? 'careful' : 'fast';
+export const setMode = m => localStorage.setItem('malta-basket.readmode', m === 'careful' ? 'careful' : 'fast');
+
+// onProgress(linesSoFar) is called while the answer streams in.
+export async function readReceipt(parts, onProgress = () => {}) {
   if (typeof parts === 'string') parts = [{ kind: 'image', data: parts }];
   const blocks = parts.map(p => p.kind === 'pdf'
     ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: p.data } }
@@ -93,34 +99,44 @@ export async function readReceipt(parts) {
   let res;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      res = await api.beta.messages.create({
+      // Streamed: the connection stays busy (no silent timeouts) and lines can be counted as they arrive.
+      const stream = api.beta.messages.stream({
         model: MODEL,
-        max_tokens: 16000,
+        max_tokens: 32000,
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default', // if this model declines, the API retries on a fallback model
-        output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
-        messages: [{
-          role: 'user',
-          content: [...blocks, { type: 'text', text: intro + PROMPT }],
-        }],
+        output_config: { effort: getMode() === 'careful' ? 'medium' : 'low', format: { type: 'json_schema', schema: SCHEMA } },
+        messages: [{ role: 'user', content: [...blocks, { type: 'text', text: intro + PROMPT }] }],
       });
+      let text = '', seen = 0;
+      for await (const ev of stream) {
+        if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
+          text += ev.delta.text;
+          const n = (text.match(/"kind"\s*:/g) || []).length;
+          if (n !== seen) { seen = n; onProgress(n); }
+        }
+      }
+      res = await stream.finalMessage();
     } catch (e) {
       if (e instanceof Anthropic.AuthenticationError) throw new Error('The API key was not accepted. Check it in Shops & settings.');
       if (e instanceof Anthropic.PermissionDeniedError) throw new Error(`Anthropic refused the request: ${e.message}`);
       if (e instanceof Anthropic.RateLimitError) throw new Error('Too many requests right now — try again in a minute.');
-      if (e instanceof Anthropic.BadRequestError) throw new Error(`Anthropic could not process this request: ${e.message}`);
-      if (e instanceof Anthropic.APIConnectionError) throw new Error('No connection to Anthropic. Check your internet and try again.');
-      if (e instanceof Anthropic.APIError) throw new Error(`Anthropic error ${e.status ?? ''}: ${e.message}`);
-      throw e;
+      if (e instanceof Anthropic.BadRequestError) throw new Error(/credit balance/i.test(e.message) ? 'Your Anthropic account has no credit left. Top it up in the Claude Console (Billing).' : `Anthropic could not process this request: ${e.message}`);
+      if (e instanceof Anthropic.APIConnectionTimeoutError) throw new Error('Reading took too long and was stopped. Try again, or use fewer/smaller pictures.');
+      if (e instanceof Anthropic.APIConnectionError || e instanceof Anthropic.APIUserAbortError) throw new Error('The connection was interrupted. Keep the app open and the screen on while it reads (switching apps or locking the phone stops it), then try again.');
+      if (e instanceof Anthropic.APIError) throw new Error(e.status === 529 || e.status >= 500 ? 'Anthropic is busy right now — try again in a few minutes.' : `Anthropic error ${e.status ?? ''}: ${e.message}`);
+      throw new Error(`Reading failed: ${e.message || e}`);
     }
     if (res.stop_reason !== 'schema_enforcement_failed') break; // that one can succeed when sent again
+    onProgress(0);
   }
   if (res.stop_reason === 'refusal') throw new Error('The receipt could not be read (the request was declined). Try another photo.');
   if (res.stop_reason === 'max_tokens') throw new Error('The receipt is too long to read in one go. Photograph it in two parts.');
   if (res.stop_reason !== 'end_turn') throw new Error(`The receipt could not be read (${res.stop_reason}). Try again.`);
-  const text = res.content.filter(b => b.type === 'text').pop()?.text;
-  if (!text) throw new Error('No answer came back. Try again.');
-  const data = JSON.parse(text);
+  const out = res.content.filter(b => b.type === 'text').pop()?.text;
+  if (!out) throw new Error('No answer came back. Try again.');
+  let data;
+  try { data = JSON.parse(out); } catch { throw new Error('The answer was incomplete. Try again.'); }
   if (!Array.isArray(data.lines)) throw new Error('The answer had no receipt lines. Try a clearer photo.');
   const u = res.usage || {};
   data.costUsd = (u.input_tokens || 0) * PRICE_IN + (u.cache_read_input_tokens || 0) * PRICE_IN * 0.1 + (u.output_tokens || 0) * PRICE_OUT;

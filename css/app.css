@@ -192,3 +192,4 @@ input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
 .ptools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.ptools b{width:100%}
 .btn.go{margin-top:14px;width:100%}
 .pickers .btn.ghost{color:#e6f5c8;border-color:#e6f5c8}.btn.go{background:var(--coral)!important;color:#fff!important}
+.rdcount{font-size:18px;margin:8px 0}.rdcount b{font-size:28px;color:#e6f5c8}
