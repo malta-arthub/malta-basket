@@ -20,12 +20,16 @@ async function client() {
 }
 
 // Shrink the photo to the size the model can use and encode it as JPEG (base64).
-export async function photoToJpeg(file, maxEdge = MAX_EDGE, quality = 0.85) {
+// rotate: quarter turns clockwise (0–3)
+export async function photoToJpeg(file, maxEdge = MAX_EDGE, quality = 0.85, rotate = 0) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
   const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
-  const c = document.createElement('canvas');
-  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
-  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+  const turn = ((rotate % 4) + 4) % 4, c = document.createElement('canvas');
+  [c.width, c.height] = turn % 2 ? [h, w] : [w, h];
+  const g = c.getContext('2d');
+  g.translate(c.width / 2, c.height / 2); g.rotate(turn * Math.PI / 2);
+  g.drawImage(bmp, -w / 2, -h / 2, w, h);
   const url = c.toDataURL('image/jpeg', quality);
   return url.slice(url.indexOf(',') + 1);
 }
@@ -54,7 +58,7 @@ const SCHEMA = {
   },
 };
 
-const PROMPT = `Read this supermarket receipt photo and return every purchased line, top to bottom.
+const PROMPT = `Read this supermarket receipt (photo, screenshot or PDF) and return every purchased line, top to bottom.
 - chain: the retail chain only (e.g. "ALDI SÜD", "Lidl", "Pama"); branch: branch number or town if printed; country: ISO 2-letter code if you can tell from address, language or VAT format, else null.
 - date: the purchase date as YYYY-MM-DD if printed, else null. total: the receipt total if visible, else null.
 - One entry per printed line, in order. article: the shop's article number printed on the line (digits only), else null.
@@ -70,7 +74,21 @@ const PROMPT = `Read this supermarket receipt photo and return every purchased l
 Ignore headers, payment lines, totals, tax summaries and footers.`;
 
 // Send the photo to Claude and get structured receipt lines back.
-export async function readReceipt(jpegBase64) {
+export const fileToBase64 = file => new Promise((ok, fail) => {
+  const r = new FileReader();
+  r.onload = () => ok(String(r.result).slice(String(r.result).indexOf(',') + 1));
+  r.onerror = () => fail(r.error); r.readAsDataURL(file);
+});
+
+// parts: [{ kind: 'image', data: base64 JPEG } | { kind: 'pdf', data: base64 PDF }] — one receipt,
+// possibly photographed in several overlapping parts (top to bottom).
+export async function readReceipt(parts) {
+  if (typeof parts === 'string') parts = [{ kind: 'image', data: parts }];
+  const blocks = parts.map(p => p.kind === 'pdf'
+    ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: p.data } }
+    : { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.data } });
+  const intro = parts.length > 1
+    ? `These ${parts.length} files are consecutive parts of ONE receipt, in order from top to bottom. Neighbouring parts may overlap: list each receipt line only once.\n\n` : '';
   const { Anthropic, api } = await client();
   let res;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -83,10 +101,7 @@ export async function readReceipt(jpegBase64) {
         output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
         messages: [{
           role: 'user',
-          content: [
-            { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpegBase64 } },
-            { type: 'text', text: PROMPT },
-          ],
+          content: [...blocks, { type: 'text', text: intro + PROMPT }],
         }],
       });
     } catch (e) {

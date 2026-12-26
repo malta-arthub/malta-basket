@@ -9,6 +9,7 @@ import { startScanner, stopScanner } from './scanner.js';
 const { db, COUNTRIES, HOME, flag } = D;
 let ui; // helpers handed over by app.js (esc, img, badge, toast, go, storeOptions, countrySelect, getProduct)
 let draft = null; // a receipt that has been read but not saved yet
+let parts = [];   // photos / PDFs chosen for the next receipt, before they are sent: { file, kind, rot, url }
 export const setUi = u => { ui = u; };
 
 const fileDate = f => { const d = new Date(f.lastModified || Date.now()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -22,8 +23,9 @@ export function viewReceipts(main) {
   main.innerHTML = `
   <section class="hero"><h1>Receipts</h1>
     <p>Photograph a till receipt: all its prices are read at once. Then scan the products at home to link each line — the app remembers them, so next time most lines fill in by themselves.</p>
-    ${hasKey ? `<label class="btn big file">📷 Read a receipt<input type="file" id="rcPhoto" accept="image/*" capture="environment"></label>
-      <p class="small">The photo is sent to Anthropic's Claude to be read (costs a few cents on your API account) and is not stored in the app.</p>`
+    ${hasKey ? `${pickers()}
+      <p class="small">Tip: for the best result, crop the photo to just the receipt in the Photos app first (Edit → crop), then choose it here. Long receipts can be added as several photos; e-receipts as screenshot or PDF.</p>
+      <p class="small">The pictures are sent to Anthropic's Claude to be read (costs a few cents on your API account) and are not stored in the app.</p>`
     : `<p class="warn">To read receipts, add your Anthropic API key in <a href="#/settings">Shops & settings</a>.</p>`}
   </section>
   <section><h2>Your receipts</h2>
@@ -34,21 +36,73 @@ export function viewReceipts(main) {
         <small class="${open ? 'todo' : 'up'}">${open ? `${open} to pair` : 'all lines linked'}</small></span></a></li>`;
     }).join('')}</ul>` : '<p class="small">No receipts yet.</p>'}
   </section>`;
-  document.getElementById('rcPhoto')?.addEventListener('change', e => { const f = e.target.files[0]; if (f) readPhoto(main, f); });
+  wirePickers(main);
 }
 
-async function readPhoto(main, file) {
+// Two ways in: the camera, or pictures/PDFs already on the phone (e.g. cropped in Photos first).
+const pickers = (more = false) => `<div class="pickers">
+  <label class="btn ${more ? 'ghost' : 'big'} file">📷 ${more ? 'Add a photo' : 'Take a photo'}<input type="file" class="rcIn" accept="image/*" capture="environment"></label>
+  <label class="btn ${more ? '' : 'big '}ghost file">🖼️ ${more ? 'Add from photos or files' : 'Choose photos, screenshots or PDF'}<input type="file" class="rcIn" accept="image/*,application/pdf" multiple></label></div>`;
+function wirePickers(main) {
+  main.querySelectorAll('.rcIn').forEach(i => i.onchange = () => {
+    for (const file of i.files) {
+      const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      if (!pdf && !file.type.startsWith('image/')) continue;
+      parts.push({ file, kind: pdf ? 'pdf' : 'image', rot: 0, url: pdf ? null : URL.createObjectURL(file) });
+    }
+    i.value = '';
+    if (parts.length) viewPrepare(main);
+  });
+}
+
+// ---------- prepare the pictures before they are sent ----------
+function viewPrepare(main) {
+  const { esc, toast } = ui;
+  const mb = parts.reduce((a, p) => a + p.file.size, 0) / 1048576;
+  main.innerHTML = `
+  <section class="hero"><h1>Prepare the receipt</h1>
+    <p>${parts.length === 1 ? 'Check the picture: turn it upright if needed.' : `${parts.length} parts of one receipt, top to bottom. Turn them upright and put them in order.`}</p>
+    <ol class="parts">${parts.map((p, i) => `<li>
+      <div class="pimg">${p.kind === 'pdf' ? `<span class="pdf">📄<small>${esc(p.file.name)}</small></span>` : `<img src="${p.url}" alt="Part ${i + 1}" style="transform:rotate(${p.rot * 90}deg)">`}</div>
+      <div class="ptools"><b>Part ${i + 1}</b>
+        ${p.kind === 'image' ? `<button class="btn ghost sm" data-rot="${i}" aria-label="Turn part ${i + 1} clockwise">↻ Turn</button>` : ''}
+        ${i > 0 ? `<button class="btn ghost sm" data-up="${i}" aria-label="Move part ${i + 1} up">↑ Up</button>` : ''}
+        <button class="btn ghost sm" data-del="${i}" aria-label="Remove part ${i + 1}">✕ Remove</button></div></li>`).join('')}</ol>
+    ${pickers(true)}
+    <button id="rcGo" class="btn big go">Read receipt${parts.length > 1 ? ` (${parts.length} parts)` : ''}</button>
+    <button id="rcCancel" class="btn ghost">Cancel</button>
+    ${mb > 25 ? '<p class="warn">These files are very large. Use fewer or smaller files (PDFs over 25 MB are refused).</p>' : ''}
+    <p class="small">Several parts only for one long receipt — for another receipt, read this one first.</p>
+  </section>`;
+  wirePickers(main);
+  main.querySelectorAll('[data-rot]').forEach(b => b.onclick = () => { parts[b.dataset.rot].rot = (parts[b.dataset.rot].rot + 1) % 4; viewPrepare(main); });
+  main.querySelectorAll('[data-up]').forEach(b => b.onclick = () => { const i = +b.dataset.up; [parts[i - 1], parts[i]] = [parts[i], parts[i - 1]]; viewPrepare(main); });
+  main.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    const [p] = parts.splice(+b.dataset.del, 1); if (p.url) URL.revokeObjectURL(p.url);
+    parts.length ? viewPrepare(main) : viewReceipts(main);
+  });
+  document.getElementById('rcCancel').onclick = () => { clearParts(); viewReceipts(main); };
+  document.getElementById('rcGo').onclick = () => { if (mb > 25) toast('Too large — remove a file first'); else readParts(main); };
+}
+const clearParts = () => { parts.forEach(p => p.url && URL.revokeObjectURL(p.url)); parts = []; };
+
+async function readParts(main) {
   const { esc } = ui;
-  main.innerHTML = `<section class="hero"><h1>Reading receipt…</h1><p class="loading">Claude is reading every line. This usually takes 20–60 seconds — keep the app open.</p></section>`;
+  main.innerHTML = `<section class="hero"><h1>Reading receipt…</h1><p class="loading">Claude is reading every line. This usually takes 20–60 seconds${parts.length > 1 ? ' (a bit longer for several parts)' : ''} — keep the app open.</p></section>`;
   try {
-    const data = await R.readReceipt(await R.photoToJpeg(file));
+    const payload = [];
+    for (const p of parts) payload.push(p.kind === 'pdf' ? { kind: 'pdf', data: await R.fileToBase64(p.file) } : { kind: 'image', data: await R.photoToJpeg(p.file, undefined, 0.85, p.rot) });
+    const data = await R.readReceipt(payload);
     const lines = R.toLines(data);
-    if (!lines.length) throw new Error('No products were found on this photo. Try a sharper, flatter photo.');
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(data.date || '') && data.date <= D.today() ? data.date : fileDate(file);
+    if (!lines.length) throw new Error('No products were found. Try a sharper, flatter photo, cropped to the receipt.');
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(data.date || '') && data.date <= D.today() ? data.date : fileDate(parts[0].file);
     draft = { data, lines, date };
+    clearParts();
     viewReview(main);
   } catch (e) {
-    main.innerHTML = `<section class="hero"><h1>Could not read the receipt</h1><p class="warn">${esc(e.message || e)}</p><a class="btn" href="#/receipts">Back</a></section>`;
+    main.innerHTML = `<section class="hero"><h1>Could not read the receipt</h1><p class="warn">${esc(e.message || e)}</p>
+      <button id="rcAgain" class="btn">Back to the pictures</button> <a class="btn ghost" href="#/receipts">Start over</a></section>`;
+    document.getElementById('rcAgain').onclick = () => viewPrepare(main);
   }
 }
 

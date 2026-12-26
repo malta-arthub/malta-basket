@@ -20,7 +20,9 @@ each shop, and plan the cheapest shopping trip.
   (% cheaper or dearer than in Malta) and similar products you priced there, compared per kg or litre.
   A product priced only in Germany shows similar products you priced in Malta. Add more countries in
   `COUNTRIES` in `js/db.js`.
-- **Receipts**: photograph a till receipt and Claude (Anthropic API, your own key) reads every line.
+- **Receipts**: photograph a till receipt, or choose photos, screenshots or a PDF already on the phone
+  (crop them in Photos first; a long receipt can be several parts, turned upright and put in order before sending),
+  and Claude (Anthropic API, your own key) reads every line.
   Check the prices, save, then scan the products at home to link each line to its barcode (items without
   a barcode, like bread rolls or loose fruit, get a "No barcode" button). Links are remembered per chain
   by article number, so later receipts from the same chain fill in by themselves. Bottle deposits are
