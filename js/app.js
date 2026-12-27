@@ -641,6 +641,8 @@ function viewSettings() {
   };
 }
 
+// Ask the browser to keep this app's data even when the phone runs low on space.
+navigator.storage?.persist?.().catch(() => {});
 RV.setUi({ esc, img, badge, toast, go, storeOptions, countrySelect, getProduct });
 route();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
