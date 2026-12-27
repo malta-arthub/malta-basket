@@ -6,6 +6,7 @@ import * as P from './prices.js';
 import { priceChart, PALETTE } from './chart.js';
 import { startScanner, stopScanner } from './scanner.js';
 import * as RV from './receipt-view.js';
+import * as C from './category.js';
 import { getKey, setKey, photoToJpeg } from './receipts.js';
 
 const { db } = D;
@@ -205,6 +206,8 @@ function wireEdit(p) {
       code: p.code, name: document.getElementById('edName').value.trim() || p.name, brand: document.getElementById('edBrand').value.trim(),
       quantity: qty, qtyValue: m ? parseFloat(m[1]) : (qty ? p.qtyValue : null), qtyUnit: m ? m[2].toLowerCase() : (qty ? p.qtyUnit : null),
       image: photo, edited: true, savedAt: Date.now(),
+      ...(() => { const c = document.getElementById('edCat').value.trim(); const auto = C.catLabel({ ...p, catLabel: '' });
+        return { catLabel: !c || c === auto ? '' : c }; })(),
     });
     toast('Saved'); route();
   };
@@ -232,6 +235,9 @@ function renderProduct(p) {
       <label>Name<input id="edName" required value="${esc(p.name)}"></label>
       <label>Brand<input id="edBrand" value="${esc(p.brand || '')}" placeholder="optional"></label>
       <label>Size<input id="edQty" value="${esc(p.quantity || '')}" placeholder="e.g. 500 g or 1.5 l"></label>
+      <label>Category<input id="edCat" list="catList" value="${esc(C.catLabel(p))}" placeholder="e.g. Low-fat quark" autocomplete="off"></label>
+      <datalist id="catList">${C.allLabels().map(l => `<option value="${esc(l)}">`).join('')}</datalist>
+      <p class="small">Give the same category to products you want compared, e.g. “Low-fat quark” for Magerquark from Lidl, Aldi and Rewe.</p>
       <div class="row"><button class="btn">Save</button><button type="button" id="edCancel" class="btn ghost">Cancel</button></div>
       <p class="small">Saved on this phone and in your backups.</p>
     </form>
@@ -259,6 +265,7 @@ function renderProduct(p) {
     </form>
   </section>
   <div id="insights"></div>
+  <div id="catcmp"></div>
   <div id="compare"></div>
   <section><div class="row between"><h2>Health score</h2><button id="listBtn" class="btn ghost">${inList ? '✓ On shopping list' : '+ Shopping list'}</button></div>
     ${s.value == null ? '<p>Open Food Facts has no Nutri-Score for this product yet, so no score can be calculated.</p>' : `
@@ -300,6 +307,7 @@ function renderProduct(p) {
     document.getElementById('pfPrice').value = ''; document.getElementById('pfNote').value = ''; document.getElementById('pfOffer').checked = false;
     document.getElementById('verdict').innerHTML = `<p class="verdict ${v.kind}"><b>Saved ${P.eur(saved.price)} at ${esc(D.storeLabel(saved.storeId))}.</b> ${esc(v.text)}</p>`;
     renderInsights(p);
+    renderCategory(p);
     renderCompare(p);
   };
   document.getElementById('listBtn').onclick = e => {
@@ -310,8 +318,40 @@ function renderProduct(p) {
   };
   document.getElementById('altBtn').onclick = () => loadAlternatives(p);
   renderInsights(p);
+  renderCategory(p);
   renderCompare(p);
   document.getElementById('lpEdit')?.addEventListener('click', e => editPriceRow(e.currentTarget.dataset.pid));
+}
+
+// Where is this kind of product cheapest? Every product of the same category, per shop, by price per kg / L.
+function renderCategory(p, cc) {
+  const box = document.getElementById('catcmp'); if (!box) return;
+  const label = C.catLabel(p);
+  if (!label) { box.innerHTML = ''; return; }
+  const ccs = C.countries(p);
+  const mine = D.pricesFor(p.code).pop();
+  // default: the country with the most comparisons; on a tie, where this product was last priced
+  const score = c => C.rows(p, c).length * 10 + (mine && D.storeCountry(mine.storeId) === c ? 1 : 0);
+  cc = cc && ccs.includes(cc) ? cc : [...ccs].sort((a, b) => score(b) - score(a))[0];
+  const rs = cc ? C.rows(p, cc) : [];
+  const others = rs.filter(r => r.product.code !== p.code).length;
+  const best = rs[0], me = rs.find(r => r.product.code === p.code);
+  const fmtUnit = r => r.unit ? `${P.eur(r.unit.value)}/${r.unit.unit}` : '<small>size?</small>';
+  let summary = '';
+  if (best && me && best !== me && best.unit && me.unit) summary = `<p class="catsum">Cheapest: <b>${esc(best.product.name)}</b> at ${esc(D.storeName(best.entry.storeId))}, ${fmtUnit(best)}. This one costs <b>${Math.round((me.unit.value / best.unit.value - 1) * 100)}% more</b> per ${me.unit.unit} (at ${esc(D.storeName(me.entry.storeId))}, its cheapest shop).</p>`;
+  else if (best && me && best === me && others) summary = `<p class="catsum good">👍 This is the cheapest ${esc(label.toLowerCase())} you've priced in ${esc(COUNTRIES[cc])} (${fmtUnit(me)}).</p>`;
+  box.innerHTML = `<section class="insight catbox"><h2>Cheapest ${esc(label.toLowerCase())}</h2>
+    ${ccs.length > 1 ? `<div class="seg">${ccs.map(c => `<button data-ccc="${c}" class="${c === cc ? 'on' : ''}">${flag(c)} ${esc(COUNTRIES[c])}</button>`).join('')}</div>` : ''}
+    ${summary}
+    ${rs.length ? `<table class="cattab"><tbody>${rs.map((r, i) => `<tr class="${r.product.code === p.code ? 'me' : ''}${i === 0 ? ' first' : ''}">
+      <td class="rk">${i + 1}</td>
+      <td><a href="#/p/${encodeURIComponent(r.product.code)}">${esc(r.product.name)}</a><small>${esc([r.product.brand, r.product.quantity].filter(Boolean).join(' · '))}</small><small>${esc(D.storeName(r.entry.storeId))} · ${esc(r.entry.date)}${r.entry.offer ? ' · offer' : ''}</small></td>
+      <td class="num"><b>${fmtUnit(r)}</b><small>${P.eur(r.entry.price)}</small></td></tr>`).join('')}</tbody></table>` : ''}
+    ${!others ? `<p class="small">No other ${esc(label.toLowerCase())} priced${cc ? ` in ${esc(COUNTRIES[cc])}` : ''} yet. Scan it at other shops and it will show up here, cheapest per kg first.</p>` : ''}
+    <p class="small">Category: <b>${esc(label)}</b> · <button type="button" class="linkbtn dark" id="catChange">change</button> — products with the same category are compared. Prices per kg / L need the pack size (✏️ Edit name & photo).</p>
+  </section>`;
+  box.querySelectorAll('[data-ccc]').forEach(b => b.onclick = () => renderCategory(p, b.dataset.ccc));
+  document.getElementById('catChange').onclick = () => { document.getElementById('edBtn').click(); const f = document.getElementById('edCat'); f.focus(); f.select(); };
 }
 
 // Change a recorded price in place: shop, price, date, offer.
@@ -450,7 +490,7 @@ function viewProducts() {
   const all = Object.values(db().products);
   main.innerHTML = `<section class="hero"><h1>My products</h1><p>${all.length} product${all.length === 1 ? '' : 's'} scanned, ${db().prices.length} prices recorded.</p>
     <div class="row"><input id="q" type="search" placeholder="Search name or brand" aria-label="Search products">
-    <select id="sort" aria-label="Sort"><option value="recent">Recent</option><option value="name">Name</option><option value="score">Best score</option><option value="shop">Shop</option></select></div></section>
+    <select id="sort" aria-label="Sort"><option value="recent">Recent</option><option value="name">Name</option><option value="score">Best score</option><option value="shop">Shop</option><option value="cat">Category</option></select></div></section>
     <section><ul class="cards" id="plist"></ul></section>`;
   const draw = () => {
     const q = document.getElementById('q').value.toLowerCase();
@@ -460,6 +500,14 @@ function viewProducts() {
     const items = all.filter(p => (p.name + ' ' + (p.brand || '')).toLowerCase().includes(q))
       .sort(sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : sort === 'score' ? (a, b) => (score(b).value ?? -1) - (score(a).value ?? -1) : (a, b) => lastSeen(b.code) - lastSeen(a.code));
     const list = document.getElementById('plist');
+    if (sort === 'cat') {
+      const groups = new Map();
+      for (const p of items) { const l = C.catLabel(p) || 'No category'; const k = C.catKey(p) || '~'; (groups.get(k) || groups.set(k, { l, ps: [] }).get(k)).ps.push(p); }
+      list.innerHTML = [...groups.entries()].sort((a, b) => (a[0] === '~') - (b[0] === '~') || a[1].l.localeCompare(b[1].l))
+        .map(([, g]) => `<li class="grouph"><h2>${esc(g.l)} <small>${g.ps.length}</small></h2></li>${g.ps.sort((a, b) => a.name.localeCompare(b.name)).map(p => cardHTML(p)).join('')}`).join('')
+        || '<li class="empty">Nothing here yet — scan your first product.</li>';
+      return;
+    }
     if (sort === 'shop') {
       // One group per shop (home country first, then by name); a product priced at several shops shows in each.
       const byName = (a, b) => a.name.localeCompare(b.name);

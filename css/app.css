@@ -194,3 +194,9 @@ input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
 .pickers .btn.ghost{color:#e6f5c8;border-color:#e6f5c8}.btn.go{background:var(--coral)!important;color:#fff!important}
 .rdcount{font-size:18px;margin:8px 0}.rdcount b{font-size:28px;color:#e6f5c8}
 .linkbtn{background:none;border:0;padding:0;color:#e6f5c8;text-decoration:underline;cursor:pointer;font-size:inherit;min-height:0;height:auto}.hist .acts{white-space:nowrap}.edrow form{padding:8px 0}.edrow label{color:var(--ink)}.edrow .epoffer{align-self:end}
+.cattab{width:100%;border-collapse:collapse;margin-top:8px}.cattab td{padding:8px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+.cattab td small{display:block;color:var(--mute);font-size:13px}.cattab .rk{width:1.6em;color:var(--mute);font-weight:600}
+.cattab .num{text-align:right;white-space:nowrap}.cattab tr.first .num b{color:var(--good)}.cattab tr.me td{background:light-dark(#f2f9e6,#16302a)}
+.catsum{margin:8px 0}.catsum.good{color:var(--good)}.seg{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.seg button{border:1.5px solid var(--line);background:none;color:var(--ink);border-radius:999px;padding:6px 12px;min-height:0;height:auto}.seg button.on{background:var(--deep);color:#fff;border-color:var(--deep)}
+.linkbtn.dark{color:var(--ink)}
