@@ -5,6 +5,7 @@ import * as R from './receipts.js';
 import { lookup } from './off.js';
 import { eur } from './prices.js';
 import { startScanner, stopScanner } from './scanner.js';
+import { bargain } from './alerts.js';
 
 const { db, COUNTRIES, HOME, flag } = D;
 let ui; // helpers handed over by app.js (esc, img, badge, toast, go, storeOptions, countrySelect, getProduct)
@@ -174,7 +175,8 @@ function viewReview(main) {
     }
     D.save();
     draft = null;
-    toast(auto ? `${auto} line${auto > 1 ? 's' : ''} recognised automatically` : 'Receipt saved');
+    const deals = rec.lines.filter(l => l.bargain).length;
+    toast((auto ? `${auto} line${auto > 1 ? 's' : ''} recognised automatically` : 'Receipt saved') + (deals ? ` · 🔥 ${deals} bargain${deals > 1 ? 's' : ''}` : ''));
     go('#/r/' + rec.id);
   };
 }
@@ -183,8 +185,10 @@ function viewReview(main) {
 function link(rec, line, product, remember = true) {
   if (!db().products[product.code]) D.upsertProduct({ ...product, savedAt: Date.now() });
   if (remember) D.setAlias(rec.chain, R.lineKey(line), product.code);
-  D.addPrice({ code: product.code, storeId: rec.storeId, price: line.price, date: rec.date, offer: line.offer, bought: true, note: 'receipt', receiptId: rec.id });
-  Object.assign(line, { code: product.code, status: 'linked' });
+  const e = D.addPrice({ code: product.code, storeId: rec.storeId, price: line.price, date: rec.date, offer: line.offer, bought: true, note: 'receipt', receiptId: rec.id });
+  const b = bargain(product.code, e);
+  Object.assign(line, { code: product.code, status: 'linked', bargain: b.hits.length ? b.hits.map(h => `${h.icon} ${h.text}`) : undefined });
+  if (remember === true && b.hits.length) ui.toast(`🔥 Bargain: ${product.name} — ${b.hits[0].text}`);
   D.save();
 }
 
@@ -265,7 +269,7 @@ export function viewReceipt(main, id) {
     <p class="small">Use “Has no barcode” only for bakery items and loose fruit or vegetables: they are saved under the receipt name. ✕ skips a line (e.g. not food).</p></section>` : ''}
   ${done.length ? `<section><h2>Linked</h2>${nb ? '<p class="small">Tap an item marked “no barcode yet” to scan its barcode.</p>' : ''}<ul class="cards">${done.map(l => {
     const p = ui.getProduct(l.code);
-    return p ? `<li class="linked"><a class="card" href="#/p/${encodeURIComponent(p.code)}"${noBarcode(l) ? ` data-addbc="${l.id}"` : ''}><span class="thumb">${img(p.image)}</span><span class="meta"><b>${esc(p.name)}</b><small>${esc(l.text)}${noBarcode(l) ? ' · <span class="todo">no barcode yet — tap to scan</span>' : ''}</small><small class="best">${l.qty > 1 ? l.qty + ' × ' : ''}<strong>${eur(l.price)}</strong>${l.weightKg ? '/kg' : ''}${l.offer ? ' · offer' : ''}</small></span></a>
+    return p ? `<li class="linked"><a class="card" href="#/p/${encodeURIComponent(p.code)}"${noBarcode(l) ? ` data-addbc="${l.id}"` : ''}><span class="thumb">${img(p.image)}</span><span class="meta"><b>${esc(p.name)}</b><small>${esc(l.text)}${noBarcode(l) ? ' · <span class="todo">no barcode yet — tap to scan</span>' : ''}</small><small class="best">${l.qty > 1 ? l.qty + ' × ' : ''}<strong>${eur(l.price)}</strong>${l.weightKg ? '/kg' : ''}${l.offer ? ' · offer' : ''}</small>${l.bargain ? `<small class="wtag hit">${l.bargain.map(esc).join('<br>')}</small>` : ''}</span></a>
       <button class="btn ghost sm" data-undo="${l.id}" aria-label="Undo link of ${esc(l.text)}">Undo</button></li>` : '';
   }).join('')}</ul></section>` : ''}
   <section><button id="rcDel" class="btn danger">Delete this receipt and its prices</button></section>`;

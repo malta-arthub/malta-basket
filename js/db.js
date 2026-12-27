@@ -21,6 +21,7 @@ function fresh() {
     list: [],       // shopping list: {code, qty, done}
     receipts: [],   // photographed receipts: {id, storeId, chain, date, lines:[…], costUsd}
     aliases: {},    // learned receipt lines per chain: {'aldi-sud': {'a330654': barcode}}
+    watch: {},      // watchlist: barcode -> {since: timestamp, target: price or null}
     settings: { maltaOnly: false, lastStoreId: null },
   };
 }
@@ -133,7 +134,15 @@ export function mergeProduct(oldCode, product) {
     if (state.list.some(x => x.code === product.code)) state.list = state.list.filter(x => x !== inList);
     else inList.code = product.code;
   }
+  if (state.watch[oldCode]) { state.watch[product.code] ??= state.watch[oldCode]; delete state.watch[oldCode]; }
   if (old) delete state.products[oldCode];
+  save();
+}
+
+export const isWatched = code => !!state.watch[code];
+export function setWatch(code, on, target) {
+  if (!on) delete state.watch[code];
+  else state.watch[code] = { since: state.watch[code]?.since || Date.now(), target: target ?? state.watch[code]?.target ?? null };
   save();
 }
 

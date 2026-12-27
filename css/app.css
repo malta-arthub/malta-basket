@@ -200,3 +200,11 @@ input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
 .catsum{margin:8px 0}.catsum.good{color:var(--good)}.seg{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
 .seg button{border:1.5px solid var(--line);background:none;color:var(--ink);border-radius:999px;padding:6px 12px;min-height:0;height:auto}.seg button.on{background:var(--deep);color:#fff;border-color:var(--deep)}
 .linkbtn.dark{color:var(--ink)}
+.bargain{background:var(--coral);color:#fff;border-radius:14px;padding:12px 14px;margin:12px 0 0;animation:pop .35s ease-out}
+.bargain b{font-size:22px;display:block}.bargain span{display:block;opacity:.9}.bargain ul{list-style:none;padding:0;margin:6px 0 0}.bargain li{margin:3px 0}
+@keyframes pop{from{transform:scale(.92);opacity:0}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.bargain{animation:none}}
+.herobtns{margin-top:10px}.herobtns .edbtn{margin-top:0}#watchBtn.on{background:#e6f5c8;color:#00463c}
+.watchbox{margin-top:8px}.watchbox label{color:#e6f5c8;display:flex;gap:8px;align-items:center;flex:1}.watchbox input{flex:1;max-width:120px}
+.herotabs{margin-top:12px}.herotabs button{color:#e6f5c8;border-color:#e6f5c8}.herotabs button.on{background:#e6f5c8;color:#00463c;border-color:#e6f5c8}
+.wtag.hit{color:var(--coral);font-weight:600}

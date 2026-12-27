@@ -7,6 +7,7 @@ import { priceChart, PALETTE } from './chart.js';
 import { startScanner, stopScanner } from './scanner.js';
 import * as RV from './receipt-view.js';
 import * as C from './category.js';
+import * as A from './alerts.js';
 import { getKey, setKey, photoToJpeg } from './receipts.js';
 
 const { db } = D;
@@ -114,6 +115,8 @@ function viewScan() {
     <a class="btn ghost big rcbtn" href="#/receipts">🧾 Read a receipt${db().receipts.some(r => r.lines.some(l => l.status === 'pending')) ? ' · lines to pair' : ''}</a>
   </section>
   ${backupBanner()}
+  ${(() => { const ws = Object.values(db().products).filter(p => D.isWatched(p.code)).map(watchInfo).sort((a, b) => a.rank - b.rank || (b.last?.date || '').localeCompare(a.last?.date || '')).slice(0, 4);
+    return ws.length ? `<section><div class="row between"><h2>⭐ Watchlist</h2><a href="#/products" id="allWatch">See all</a></div><ul class="cards">${ws.map(watchCard).join('')}</ul></section>` : ''; })()}
   ${recent.length ? `<section><h2>Recently priced</h2><ul class="cards">${recent.map(p => cardHTML(p)).join('')}</ul></section>` : `
   <section class="tip"><h2>How it works</h2><ol>
     <li>Scan a product in any shop — Lidl, Pama, Greens, Welbee's… or in Germany, to compare.</li>
@@ -121,6 +124,7 @@ function viewScan() {
     <li>Over time the app tells you whether a price is a real deal, shows seasonal swings, and which shop is cheapest.</li>
     <li>Build your shopping list from products you buy and see where to shop.</li></ol></section>`}`;
   wireBackupBanner();
+  document.getElementById('allWatch')?.addEventListener('click', () => { db().settings.productView = 'watch'; D.save(); });
   document.getElementById('startCam').onclick = async () => {
     try { await startScanner('reader', code => go('#/p/' + encodeURIComponent(code))); }
     catch (e) {
@@ -227,7 +231,9 @@ function renderProduct(p) {
       <div><h1>${esc(p.name)}</h1><p>${esc([p.brand, p.quantity].filter(Boolean).join(' · '))}</p>
       <p class="small">${noBc ? 'No barcode — saved from a receipt' : `Barcode ${esc(p.code)}`}${p.inMalta ? ' · sold in Malta' : ''}</p></div>
       ${badge(p, true)}</div>
-    <button id="edBtn" class="btn ghost sm edbtn">✏️ Edit name &amp; photo</button>
+    <div class="row herobtns"><button id="edBtn" class="btn ghost sm edbtn">✏️ Edit name &amp; photo</button>
+      <button id="watchBtn" class="btn ghost sm${D.isWatched(p.code) ? ' on' : ''}" aria-pressed="${D.isWatched(p.code)}">${D.isWatched(p.code) ? '⭐ Watching' : '☆ Watch price'}</button></div>
+    <form id="watchBox" class="watchbox row"${D.isWatched(p.code) ? '' : ' hidden'}><label>Alert me below €<input id="wTarget" inputmode="decimal" placeholder="optional" value="${db().watch[p.code]?.target ?? ''}" autocomplete="off"></label><button class="btn sm">Set</button></form>
     <form id="ed" class="pickbox stack" hidden>
       <div class="edphoto"><span class="thumb lg" id="edThumb">${img(p.image)}</span>
         <label class="btn ghost sm">📷 ${p.image ? 'New photo' : 'Take a photo'}<input id="edPhoto" type="file" accept="image/*" capture="environment" hidden></label>
@@ -293,6 +299,19 @@ function renderProduct(p) {
     newShop.hidden = true; document.getElementById('nsName2').value = '';
   };
   wireEdit(p);
+  document.getElementById('watchBtn').onclick = () => {
+    keep(p.code); D.setWatch(p.code, !D.isWatched(p.code));
+    const on = D.isWatched(p.code), b = document.getElementById('watchBtn');
+    b.textContent = on ? '⭐ Watching' : '☆ Watch price'; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+    document.getElementById('watchBox').hidden = !on;
+    toast(on ? 'Added to your watchlist' : 'Removed from your watchlist');
+  };
+  document.getElementById('watchBox').onsubmit = e => {
+    e.preventDefault();
+    const v = parseFloat(document.getElementById('wTarget').value.replace(',', '.'));
+    D.setWatch(p.code, true, v > 0 ? v : null); db().watch[p.code].target = v > 0 ? v : null; D.save();
+    toast(v > 0 ? `You'll get a bargain alert at ${P.eur(v)} or less` : 'Target price removed');
+  };
   if (noBc) RV.wireBarcodeBox(p.code, code => go('#/p/' + encodeURIComponent(code)));
   document.getElementById('pf').onsubmit = e => {
     e.preventDefault();
@@ -309,6 +328,8 @@ function renderProduct(p) {
     renderInsights(p);
     renderCategory(p);
     renderCompare(p);
+    const bh = A.bannerHTML(A.bargain(p.code, saved), esc);
+    if (bh) { document.getElementById('verdict').insertAdjacentHTML('afterbegin', bh); document.getElementById('verdict').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
   };
   document.getElementById('listBtn').onclick = e => {
     keep(p.code);
@@ -486,15 +507,48 @@ async function loadAlternatives(p) {
 }
 
 // ---------- products ----------
+// A watched product: latest price, its average and the lowest seen, and whether now is a good time.
+function watchInfo(p) {
+  const last = D.pricesFor(p.code).pop();
+  if (!last) return { p, last: null, rank: 3 };
+  const same = D.pricesFor(p.code, D.storeCountry(last.storeId));
+  const vals = same.map(e => e.price).sort((a, b) => a - b);
+  const avg = vals.length ? (vals.length % 2 ? vals[vals.length >> 1] : (vals[vals.length / 2 - 1] + vals[vals.length / 2]) / 2) : null;
+  const low = same.reduce((a, e) => !a || e.price < a.price ? e : a, null);
+  const target = db().watch[p.code]?.target;
+  const hitT = target && last.price <= target, deal = vals.length >= 3 && last.price <= avg * 0.9;
+  return { p, last, avg, low, target, hitT, deal, rank: hitT || deal ? 0 : 1 };
+}
+function watchCard(w) {
+  const { p, last, avg, low, target, hitT, deal } = w;
+  return `<li><a class="card watch" href="#/p/${encodeURIComponent(p.code)}"><span class="thumb">${img(p.image)}</span>
+    <span class="meta"><b>${esc(p.name)}</b>${last ? `
+      <small class="best">${flag(D.storeCountry(last.storeId))} <strong>${P.eur(last.price)}</strong> at ${esc(D.storeName(last.storeId))} · ${esc(last.date)}</small>
+      <small>average ${P.eur(avg)} · lowest ${P.eur(low.price)} at ${esc(D.storeName(low.storeId))}${target ? ` · target ${P.eur(target)}` : ''}</small>
+      ${hitT ? '<small class="wtag hit">🎯 Target price reached</small>' : deal ? '<small class="wtag hit">🔥 Below average now</small>' : ''}` : '<small>No price yet — scan it in a shop</small>'}</span></a></li>`;
+}
+
 function viewProducts() {
   const all = Object.values(db().products);
+  const nWatch = all.filter(p => D.isWatched(p.code)).length;
+  let mode = db().settings.productView === 'watch' ? 'watch' : 'all';
   main.innerHTML = `<section class="hero"><h1>My products</h1><p>${all.length} product${all.length === 1 ? '' : 's'} scanned, ${db().prices.length} prices recorded.</p>
+    <div class="seg herotabs"><button data-pv="all">All products</button><button data-pv="watch">⭐ Watchlist (${nWatch})</button></div>
     <div class="row"><input id="q" type="search" placeholder="Search name or brand" aria-label="Search products">
     <select id="sort" aria-label="Sort"><option value="recent">Recent</option><option value="name">Name</option><option value="score">Best score</option><option value="shop">Shop</option><option value="cat">Category</option></select></div></section>
     <section><ul class="cards" id="plist"></ul></section>`;
   const draw = () => {
     const q = document.getElementById('q').value.toLowerCase();
     const sort = document.getElementById('sort').value;
+    main.querySelectorAll('[data-pv]').forEach(b => b.classList.toggle('on', b.dataset.pv === mode));
+    document.getElementById('sort').hidden = mode === 'watch';
+    if (mode === 'watch') {
+      const ws = all.filter(p => D.isWatched(p.code) && (p.name + ' ' + (p.brand || '')).toLowerCase().includes(q)).map(watchInfo)
+        .sort((a, b) => a.rank - b.rank || a.p.name.localeCompare(b.p.name));
+      document.getElementById('plist').innerHTML = ws.map(watchCard).join('')
+        || '<li class="empty">Nothing on your watchlist yet. Open a product and tap “☆ Watch price” to follow its price — you can also set a target price for an alert.</li>';
+      return;
+    }
     if (db().settings.productSort !== sort) { db().settings.productSort = sort; D.save(); }
     const lastSeen = c => Math.max(db().products[c].savedAt || 0, ...D.pricesFor(c).map(x => D.parseDay(x.date).getTime()));
     const items = all.filter(p => (p.name + ' ' + (p.brand || '')).toLowerCase().includes(q))
@@ -522,6 +576,7 @@ function viewProducts() {
     list.innerHTML = items.map(p => cardHTML(p)).join('') || '<li class="empty">Nothing here yet — scan your first product.</li>';
   };
   document.getElementById('sort').value = db().settings.productSort || 'recent';
+  main.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => { mode = b.dataset.pv; db().settings.productView = mode; D.save(); draw(); });
   document.getElementById('q').oninput = draw;
   document.getElementById('sort').onchange = draw;
   draw();
