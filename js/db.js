@@ -137,6 +137,12 @@ export function mergeProduct(oldCode, product) {
   save();
 }
 
+export function updatePrice(id, patch) {
+  const e = state.prices.find(p => p.id === id);
+  if (e) { Object.assign(e, patch); save(); }
+  return e;
+}
+
 export function deletePrice(id) {
   state.prices = state.prices.filter(p => p.id !== id);
   save();

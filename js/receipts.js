@@ -3,8 +3,10 @@
 // The receipt photo is sent to Anthropic to be read; the app does not store it.
 
 const KEY_STORE = 'malta-basket.apikey';
-export const MODEL = 'claude-opus-5-6';
-const PRICE_IN = 4 / 1e6, PRICE_OUT = 20 / 1e6; // US$ per token for this model (input / output)
+// Fast mode reads with Sonnet (quicker, about half the price); Careful mode with Opus (most accurate).
+export const MODELS = { fast: 'claude-sonnet-5-6', careful: 'claude-opus-5-6' };
+export const MODEL = MODELS.fast;
+const PRICES = { 'claude-sonnet-5-6': [2 / 1e6, 10 / 1e6], 'claude-opus-5-6': [4 / 1e6, 20 / 1e6] }; // US$ per token (input / output)
 const MAX_EDGE = 2576; // longest image side the model reads at full detail
 
 export const getKey = () => { try { return localStorage.getItem(KEY_STORE) || ''; } catch { return ''; } };
@@ -101,7 +103,7 @@ export async function readReceipt(parts, onProgress = () => {}) {
     try {
       // Streamed: the connection stays busy (no silent timeouts) and lines can be counted as they arrive.
       const stream = api.beta.messages.stream({
-        model: MODEL,
+        model: MODELS[getMode()],
         max_tokens: 32000,
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default', // if this model declines, the API retries on a fallback model
@@ -139,7 +141,8 @@ export async function readReceipt(parts, onProgress = () => {}) {
   try { data = JSON.parse(out); } catch { throw new Error('The answer was incomplete. Try again.'); }
   if (!Array.isArray(data.lines)) throw new Error('The answer had no receipt lines. Try a clearer photo.');
   const u = res.usage || {};
-  data.costUsd = (u.input_tokens || 0) * PRICE_IN + (u.cache_read_input_tokens || 0) * PRICE_IN * 0.1 + (u.output_tokens || 0) * PRICE_OUT;
+  const [pin, pout] = PRICES[MODELS[getMode()]];
+  data.costUsd = (u.input_tokens || 0) * pin + (u.cache_read_input_tokens || 0) * pin * 0.1 + (u.output_tokens || 0) * pout;
   data.model = res.model;
   return data;
 }

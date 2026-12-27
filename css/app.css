@@ -193,3 +193,4 @@ input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
 .btn.go{margin-top:14px;width:100%}
 .pickers .btn.ghost{color:#e6f5c8;border-color:#e6f5c8}.btn.go{background:var(--coral)!important;color:#fff!important}
 .rdcount{font-size:18px;margin:8px 0}.rdcount b{font-size:28px;color:#e6f5c8}
+.linkbtn{background:none;border:0;padding:0;color:#e6f5c8;text-decoration:underline;cursor:pointer;font-size:inherit;min-height:0;height:auto}.hist .acts{white-space:nowrap}.edrow form{padding:8px 0}.edrow label{color:var(--ink)}.edrow .epoffer{align-self:end}

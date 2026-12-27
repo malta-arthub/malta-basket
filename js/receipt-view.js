@@ -69,7 +69,7 @@ function viewPrepare(main) {
         ${i > 0 ? `<button class="btn ghost sm" data-up="${i}" aria-label="Move part ${i + 1} up">↑ Up</button>` : ''}
         <button class="btn ghost sm" data-del="${i}" aria-label="Remove part ${i + 1}">✕ Remove</button></div></li>`).join('')}</ol>
     ${pickers(true)}
-    <label class="chk"><input type="checkbox" id="rcCareful"${R.getMode() === 'careful' ? ' checked' : ''}> Careful reading — slower, for faded or crumpled receipts</label>
+    <label class="chk"><input type="checkbox" id="rcCareful"${R.getMode() === 'careful' ? ' checked' : ''}> Careful reading (Opus) — slower and pricier, for faded or crumpled receipts</label>
     <button id="rcGo" class="btn big go">Read receipt${parts.length > 1 ? ` (${parts.length} parts)` : ''}</button>
     <button id="rcCancel" class="btn ghost">Cancel</button>
     ${mb > 25 ? '<p class="warn">These files are very large. Use fewer or smaller files (PDFs over 25 MB are refused).</p>' : ''}

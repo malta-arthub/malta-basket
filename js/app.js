@@ -6,7 +6,7 @@ import * as P from './prices.js';
 import { priceChart, PALETTE } from './chart.js';
 import { startScanner, stopScanner } from './scanner.js';
 import * as RV from './receipt-view.js';
-import { getKey, setKey, MODEL, photoToJpeg } from './receipts.js';
+import { getKey, setKey, photoToJpeg } from './receipts.js';
 
 const { db } = D;
 const main = document.getElementById('main');
@@ -235,7 +235,7 @@ function renderProduct(p) {
       <div class="row"><button class="btn">Save</button><button type="button" id="edCancel" class="btn ghost">Cancel</button></div>
       <p class="small">Saved on this phone and in your backups.</p>
     </form>
-    ${lastP ? `<p class="lastp">Last price: <b>${P.eur(lastP.price)}</b>${p.qtyUnit === 'kg' && p.quantity === 'sold per kg' ? '/kg' : ''} at ${esc(D.storeLabel(lastP.storeId))} on ${esc(lastP.date)}${lastP.offer ? ' · offer' : ''}${fromRc ? ` · <a href="#/r/${esc(fromRc.id)}">from receipt</a>` : ''}</p>` : ''}
+    ${lastP ? `<p class="lastp">Last price: <b>${P.eur(lastP.price)}</b>${p.qtyUnit === 'kg' && p.quantity === 'sold per kg' ? '/kg' : ''} at ${esc(D.storeLabel(lastP.storeId))} on ${esc(lastP.date)}${lastP.offer ? ' · offer' : ''}${fromRc ? ` · <a href="#/r/${esc(fromRc.id)}">from receipt</a>` : ''} <button type="button" class="linkbtn" id="lpEdit" data-pid="${esc(lastP.id)}">✏️ Change shop, price or date</button></p>` : ''}
     ${noBc ? RV.barcodeBox('Has this item a barcode? Scan it, and its prices move over to the real product with its rating and alternatives.') : ''}
     <form id="pf" class="pricebox">
       <h2>Add a new price</h2>
@@ -311,6 +311,31 @@ function renderProduct(p) {
   document.getElementById('altBtn').onclick = () => loadAlternatives(p);
   renderInsights(p);
   renderCompare(p);
+  document.getElementById('lpEdit')?.addEventListener('click', e => editPriceRow(e.currentTarget.dataset.pid));
+}
+
+// Change a recorded price in place: shop, price, date, offer.
+function editPriceRow(id) {
+  const e = db().prices.find(x => x.id === id); if (!e) return;
+  const btn = document.querySelector(`[data-edp="${CSS.escape(id)}"]`); if (!btn) return;
+  btn.closest('details').open = true;
+  const tr = btn.closest('tr');
+  tr.outerHTML = `<tr class="edrow"><td colspan="4"><form id="epf" class="grid2">
+    <label>Shop<select id="epStore">${storeOptions(e.storeId)}</select></label>
+    <label>Price €<input id="epPrice" inputmode="decimal" required value="${esc(String(e.price))}"></label>
+    <label>Date<input id="epDate" type="date" required value="${esc(e.date)}" max="${D.today()}"></label>
+    <label class="chk epoffer"><input type="checkbox" id="epOffer"${e.offer ? ' checked' : ''}> On offer</label>
+    <div class="row"><button class="btn">Save</button><button type="button" id="epCancel" class="btn ghost">Cancel</button></div></form></td></tr>`;
+  const f = document.getElementById('epf');
+  f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  document.getElementById('epCancel').onclick = () => route();
+  f.onsubmit = ev => {
+    ev.preventDefault();
+    const price = parseFloat(document.getElementById('epPrice').value.replace(',', '.'));
+    if (!(price > 0)) return toast('Enter a price like 2.49');
+    D.updatePrice(id, { storeId: document.getElementById('epStore').value, price, date: document.getElementById('epDate').value || e.date, offer: document.getElementById('epOffer').checked });
+    toast('Price updated'); route();
+  };
 }
 
 function renderInsights(p) {
@@ -318,10 +343,13 @@ function renderInsights(p) {
   const all = D.pricesFor(p.code);
   if (!all.length) { box.innerHTML = ''; return; }
   const entries = D.pricesFor(p.code, HOME); // deals, trends and seasons are about Malta
-  const history = `<details><summary>All ${all.length} recorded prices</summary><table class="hist"><tbody>${[...all].reverse().map(e => `<tr><td>${esc(e.date)}</td><td>${esc(D.storeLabel(e.storeId))}</td><td>${P.eur(e.price)}${e.offer ? ' <span class="tag">offer</span>' : ''}${e.note ? ` <small>${esc(e.note)}</small>` : ''}</td><td><button class="x" data-del="${esc(e.id)}" aria-label="Delete this price">✕</button></td></tr>`).join('')}</tbody></table></details>`;
-  const bindDelete = () => box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
-    if (confirm('Delete this price?')) { D.deletePrice(b.dataset.del); renderInsights(p); renderCompare(p); }
-  });
+  const history = `<details><summary>All ${all.length} recorded prices</summary><table class="hist"><tbody>${[...all].reverse().map(e => `<tr><td>${esc(e.date)}</td><td>${esc(D.storeLabel(e.storeId))}</td><td>${P.eur(e.price)}${e.offer ? ' <span class="tag">offer</span>' : ''}${e.note ? ` <small>${esc(e.note)}</small>` : ''}</td><td class="acts"><button class="x" data-edp="${esc(e.id)}" aria-label="Change this price">✏️</button><button class="x" data-del="${esc(e.id)}" aria-label="Delete this price">✕</button></td></tr>`).join('')}</tbody></table><p class="small">✏️ changes the shop, price, date or offer of a price.</p></details>`;
+  const bindDelete = () => {
+    box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+      if (confirm('Delete this price?')) { D.deletePrice(b.dataset.del); route(); }
+    });
+    box.querySelectorAll('[data-edp]').forEach(b => b.onclick = () => editPriceRow(b.dataset.edp));
+  };
   if (!entries.length) {
     box.innerHTML = `<section class="insight"><p class="small">No price from a shop in ${flag(HOME)} ${COUNTRIES[HOME]} yet — the comparison is below.</p>${history}</section>`;
     return bindDelete();
@@ -526,10 +554,10 @@ function viewSettings() {
     <form id="ns" class="row"><input id="nsName" placeholder="e.g. Lidl Birkirkara or Aldi Süd München" aria-label="New shop name">${countrySelect('nsCc')}<button class="btn">Add shop</button></form>
     <p class="small">Tip: add separate entries for branches if their prices differ. Lidl in Germany is a separate shop from Lidl in Malta.</p></section>
   <section><h2>Receipt reading</h2>
-    <p class="small">Receipts are read by Claude (${MODEL}) using your own Anthropic API key, at a few cents per receipt.
+    <p class="small">Receipts are read by Claude Sonnet 5.6 (Careful reading: Claude Opus 5.6) using your own Anthropic API key, at a few cents per receipt. The model is chosen by this app, not in the Claude Console.
     Create a key at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> (top up some credit first).
     The key is stored only in this browser, is never included in backups, and is sent only to Anthropic. Anyone with your unlocked phone could use it, so set a low monthly spend limit in the Anthropic console.
-    This model needs your Anthropic organisation to keep data for 30 days (the standard setting); it won't run under zero data retention.</p>
+    Careful reading needs your Anthropic organisation to keep data for 30 days (the standard setting).</p>
     <form id="keyf" class="row"><input id="apiKey" type="password" autocomplete="off" placeholder="${getKey() ? 'Key saved — paste a new one to replace' : 'sk-ant-…'}" aria-label="Anthropic API key"><button class="btn">Save key</button>${getKey() ? '<button type="button" id="keyDel" class="btn ghost">Remove</button>' : ''}</form></section>
   <section><h2>Alternatives</h2><label class="chk"><input type="checkbox" id="malta"${s.settings.maltaOnly ? ' checked' : ''}> Only suggest products listed as sold in Malta</label>
     <p class="small">Open Food Facts has fewer Maltese entries, so this may show fewer results.</p></section>
