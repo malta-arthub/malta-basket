@@ -6,8 +6,10 @@ const FIELDS = [
   'product_quantity_unit', 'image_front_small_url', 'image_front_url', 'nutriscore_grade', 'nutriscore_score',
   'nova_group', 'additives_tags', 'labels_tags', 'categories_hierarchy', 'compared_to_category', 'categories',
   'ingredients_text_en', 'ingredients_text', 'allergens_tags', 'countries_tags', 'ecoscore_grade',
-  'nutriments',
+  'nutriments', 'nutrition_data_per',
 ].join(',');
+
+const num = v => (v === '' || v == null || isNaN(Number(v))) ? null : Number(v);
 
 async function getJSON(url) {
   const r = await fetch(url, { headers: { Accept: 'application/json' } });
@@ -42,7 +44,12 @@ export function normalize(p) {
     allergens: (p.allergens_tags || []).map(a => a.replace(/^\w\w:/, '')),
     inMalta: (p.countries_tags || []).includes('en:malta'),
     nutrients: {
-      sugars: n.sugars_100g, salt: n.salt_100g, fat: n['saturated-fat_100g'], energy: n['energy-kcal_100g'],
+      v: 2, // version: 2 = full set of nutrition facts per 100 g / 100 ml
+      energy: num(n['energy-kcal_100g']) ?? (num(n['energy-kj_100g']) != null ? Math.round(n['energy-kj_100g'] / 4.184) : null),
+      fatTotal: num(n.fat_100g), fat: num(n['saturated-fat_100g']), carbs: num(n.carbohydrates_100g), sugars: num(n.sugars_100g),
+      fiber: num(n.fiber_100g), protein: num(n.proteins_100g), salt: num(n.salt_100g),
+      fruitVeg: num(n['fruits-vegetables-nuts-estimate-from-ingredients_100g']) ?? num(n['fruits-vegetables-nuts_100g']),
+      per: /ml/.test(p.nutrition_data_per || '') ? '100 ml' : null,
     },
     source: 'off',
     fetchedAt: Date.now(),

@@ -208,3 +208,20 @@ input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
 .watchbox{margin-top:8px}.watchbox label{color:#e6f5c8;display:flex;gap:8px;align-items:center;flex:1}.watchbox input{flex:1;max-width:120px}
 .herotabs{margin-top:12px}.herotabs button{color:#e6f5c8;border-color:#e6f5c8}.herotabs button.on{background:#e6f5c8;color:#00463c;border-color:#e6f5c8}
 .wtag.hit{color:var(--coral);font-weight:600}
+.scorelink{display:flex;flex-direction:column;align-items:center;gap:4px;text-decoration:none;color:#e6f5c8}.scorelink>small{font-size:12px;font-weight:600}
+.hsum{display:flex;gap:16px;align-items:center}.hsum .bars{flex:1}
+#health{scroll-margin-top:12px}#health.flash{animation:flash 1.2s ease-out}@keyframes flash{0%{box-shadow:0 0 0 4px var(--coral)}100%{box-shadow:0 0 0 0 transparent}}
+.nhead{margin:18px 0 4px;display:flex;justify-content:space-between;align-items:baseline}.nhead small{font-weight:400;color:var(--mute);font-size:13px}
+.nlist{list-style:none;margin:0;padding:0}.nlist>li{border-bottom:1px solid var(--line)}
+.nrow{display:flex;align-items:center;gap:12px;padding:10px 0;cursor:pointer;list-style:none}.nrow::-webkit-details-marker{display:none}
+.nic{font-size:24px;width:32px;text-align:center}.ntx{flex:1;display:flex;flex-direction:column}.ntx small{color:var(--mute);font-size:14px}
+.nval{font-weight:600;white-space:nowrap}.ndot{flex:none;width:14px;height:14px;border-radius:50%;background:#8a9a95}
+.ndot.excellent{background:#1a8d4a}.ndot.good{background:#6dbb3f}.ndot.poor{background:#f08a24}.ndot.bad{background:#d93c2c}
+.nscale{position:relative;margin:4px 0 26px 44px}.nscale .segs{display:flex;height:8px;border-radius:4px;overflow:hidden}
+.nscale .segs i{display:block;height:100%}.segs .excellent{background:#1a8d4a}.segs .good{background:#6dbb3f}.segs .poor{background:#f08a24}.segs .bad{background:#d93c2c}.segs .none{background:var(--line)}
+.nscale>b{position:absolute;top:-5px;width:4px;height:18px;margin-left:-2px;background:var(--ink);border-radius:2px}
+.nscale .ticks span{position:absolute;top:12px;transform:translateX(-50%);font-size:12px;color:var(--mute)}
+.addl{list-style:none;margin:0 0 8px 44px;padding:0}.addl li{display:flex;align-items:center;gap:8px;padding:5px 0;flex-wrap:wrap}.addl small{margin-left:auto;color:var(--mute)}
+.ntable table{width:100%;border-collapse:collapse;margin:8px 0}.ntable th,.ntable td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
+.ntable th{font-size:13px;color:var(--mute);font-weight:600}.ntable td+td,.ntable th+th{text-align:right}.ntable tr.sub td:first-child{padding-left:18px;color:var(--mute)}
+.nlist details{border:0;margin:0;padding:0;background:none}

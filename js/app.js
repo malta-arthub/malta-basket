@@ -8,6 +8,7 @@ import { startScanner, stopScanner } from './scanner.js';
 import * as RV from './receipt-view.js';
 import * as C from './category.js';
 import * as A from './alerts.js';
+import * as N from './nutrition.js';
 import { getKey, setKey, photoToJpeg } from './receipts.js';
 
 const { db } = D;
@@ -230,7 +231,7 @@ function renderProduct(p) {
     <div class="phead"><span class="thumb lg">${img(p.image)}</span>
       <div><h1>${esc(p.name)}</h1><p>${esc([p.brand, p.quantity].filter(Boolean).join(' · '))}</p>
       <p class="small">${noBc ? 'No barcode — saved from a receipt' : `Barcode ${esc(p.code)}`}${p.inMalta ? ' · sold in Malta' : ''}</p></div>
-      ${badge(p, true)}</div>
+      <a href="#health" id="scoreLink" class="scorelink" aria-label="Health score ${score(p).value ?? 'unknown'}: see the breakdown">${badge(p, true)}<small>Details ›</small></a></div>
     <div class="row herobtns"><button id="edBtn" class="btn ghost sm edbtn">✏️ Edit name &amp; photo</button>
       <button id="watchBtn" class="btn ghost sm${D.isWatched(p.code) ? ' on' : ''}" aria-pressed="${D.isWatched(p.code)}">${D.isWatched(p.code) ? '⭐ Watching' : '☆ Watch price'}</button></div>
     <form id="watchBox" class="watchbox row"${D.isWatched(p.code) ? '' : ' hidden'}><label>Alert me below €<input id="wTarget" inputmode="decimal" placeholder="optional" value="${db().watch[p.code]?.target ?? ''}" autocomplete="off"></label><button class="btn sm">Set</button></form>
@@ -273,17 +274,7 @@ function renderProduct(p) {
   <div id="insights"></div>
   <div id="catcmp"></div>
   <div id="compare"></div>
-  <section><div class="row between"><h2>Health score</h2><button id="listBtn" class="btn ghost">${inList ? '✓ On shopping list' : '+ Shopping list'}</button></div>
-    ${s.value == null ? '<p>Open Food Facts has no Nutri-Score for this product yet, so no score can be calculated.</p>' : `
-    <div class="bars">${s.parts.map(x => `<div class="bar"><span>${x.name}</span><i><em style="width:${x.got / x.of * 100}%"></em></i><b>${x.got}/${x.of}</b></div>`).join('')}</div>`}
-    <ul class="facts">
-      ${p.nutriscore ? `<li><span class="ns ns-${p.nutriscore}">${p.nutriscore.toUpperCase()}</span> Nutri-Score</li>` : ''}
-      ${p.nova ? `<li><span class="nova n${p.nova}">${p.nova}</span> NOVA processing group${p.nova === 4 ? ' (ultra-processed)' : ''}</li>` : ''}
-      ${p.labels?.some(l => /organic|bio/.test(l)) ? '<li><span class="dot ok"></span> Organic</li>' : ''}
-    </ul>
-    ${p.additives?.length ? `<h3>Additives</h3><ul class="chips">${p.additives.map(a => `<li class="risk-${additiveRisk(a)}">${esc(a.replace(/^\w\w:/, '').toUpperCase())}</li>`).join('')}</ul>` : (p.source === 'off' ? '<p class="small">No additives listed.</p>' : '')}
-    ${p.ingredients ? `<details><summary>Ingredients</summary><p>${esc(p.ingredients)}</p>${p.allergens?.length ? `<p><b>Allergens:</b> ${esc(p.allergens.join(', '))}</p>` : ''}</details>` : ''}
-  </section>
+  ${healthHTML(p, s, inList)}
   <section id="alts"><h2>Healthier alternatives</h2>
     <p class="small">Products of the same category from Open Food Facts, ranked by score, with the prices you've recorded.</p>
     <button id="altBtn" class="btn">Find alternatives</button><div id="altOut"></div></section>`;
@@ -299,6 +290,11 @@ function renderProduct(p) {
     newShop.hidden = true; document.getElementById('nsName2').value = '';
   };
   wireEdit(p);
+  document.getElementById('scoreLink').onclick = e => {
+    e.preventDefault(); const h = document.getElementById('health');
+    h.scrollIntoView({ behavior: 'smooth', block: 'start' }); h.classList.remove('flash'); void h.offsetWidth; h.classList.add('flash');
+  };
+  refreshNutrition(p);
   document.getElementById('watchBtn').onclick = () => {
     keep(p.code); D.setWatch(p.code, !D.isWatched(p.code));
     const on = D.isWatched(p.code), b = document.getElementById('watchBtn');
@@ -342,6 +338,60 @@ function renderProduct(p) {
   renderCategory(p);
   renderCompare(p);
   document.getElementById('lpEdit')?.addEventListener('click', e => editPriceRow(e.currentTarget.dataset.pid));
+}
+
+// Yuka-style health panel: score, negatives and positives with a traffic light each, nutrition facts.
+function healthHTML(p, s, inList) {
+  const b = N.breakdown(p), n = p.nutrients || {};
+  const scale = r => {
+    if (!r.scale) return '';
+    const max = r.positive ? r.scale[1] * 1.6 : r.scale[2] * 1.5, pos = Math.min(100, r.raw / max * 100);
+    const segs = r.positive ? [[0, r.scale[0], 'none'], [r.scale[0], r.scale[1], 'good'], [r.scale[1], max, 'excellent']]
+      : [[0, r.scale[0], 'excellent'], [r.scale[0], r.scale[1], 'good'], [r.scale[1], r.scale[2], 'poor'], [r.scale[2], max, 'bad']];
+    return `<div class="nscale"><div class="segs">${segs.map(([a, z, t]) => `<i class="${t}" style="width:${(z - a) / max * 100}%"></i>`).join('')}</div>
+      <b style="left:${pos}%"></b><div class="ticks">${(r.positive ? r.scale : r.scale).map(v => `<span style="left:${v / max * 100}%">${v}</span>`).join('')}</div></div>`;
+  };
+  const row = r => `<li><details${r.key === 'additives' && r.tone !== 'good' ? ' open' : ''}><summary class="nrow">
+      <span class="nic">${r.icon}</span><span class="ntx"><b>${esc(r.name)}</b><small>${esc(r.text)}</small></span>
+      <span class="nval">${esc(r.value)}</span><span class="ndot ${r.tone}"></span></summary>
+      ${r.additives ? `<ul class="addl">${r.additives.map(a => `<li><span class="ndot ${{ high: 'bad', moderate: 'poor', low: 'good' }[a.risk]}"></span>
+        <b>${esc(a.code)}</b> ${esc(N.additiveName(a.code))}<small>${{ high: 'High risk', moderate: 'Moderate risk', low: 'Low risk' }[a.risk]}</small></li>`).join('')}</ul>
+        <p class="small">Risk levels follow common food-safety assessments; Yuka's own list isn't public.</p>` : scale(r)}
+    </details></li>`;
+  const per = b.per, qty = p.qtyValue && p.qtyUnit ? { g: 1, ml: 1, kg: 1000, l: 1000, cl: 10 }[p.qtyUnit] * p.qtyValue : null;
+  const facts = [['Energy', 'energy', 'kcal'], ['Fat', 'fatTotal', 'g'], ['  of which saturates', 'fat', 'g'], ['Carbohydrate', 'carbs', 'g'],
+    ['  of which sugars', 'sugars', 'g'], ['Fibre', 'fiber', 'g'], ['Protein', 'protein', 'g'], ['Salt', 'salt', 'g']].filter(([, k]) => n[k] != null);
+  const f1 = v => v < 10 && v % 1 ? (Math.round(v * 10) / 10).toString() : String(Math.round(v));
+  return `<section id="health"><div class="row between"><h2>Health score</h2><button id="listBtn" class="btn ghost">${inList ? '✓ On shopping list' : '+ Shopping list'}</button></div>
+    ${s.value == null ? '<p>Open Food Facts has no Nutri-Score for this product yet, so no score can be calculated.</p>' : `
+    <div class="hsum">${badge(p, true)}<div class="bars">${s.parts.map(x => `<div class="bar"><span>${x.name}</span><i><em style="width:${x.got / x.of * 100}%"></em></i><b>${x.got}/${x.of}</b></div>`).join('')}</div></div>
+    ${s.value <= 49 && p.additives?.some(a => additiveRisk(a) === 'high') ? '<p class="small">Capped at 49 because it contains a high-risk additive.</p>' : ''}`}
+    ${b.neg.length ? `<h3 class="nhead">Negatives <small>per ${per}</small></h3><ul class="nlist">${b.neg.map(row).join('')}</ul>` : ''}
+    ${b.pos.length ? `<h3 class="nhead">Positives <small>per ${per}</small></h3><ul class="nlist">${b.pos.map(row).join('')}</ul>` : ''}
+    ${!b.has && p.source === 'off' ? '<p class="small">Open Food Facts has no nutrition facts for this product yet.</p>' : ''}
+    <ul class="facts">
+      ${p.nutriscore ? `<li><span class="ns ns-${p.nutriscore}">${p.nutriscore.toUpperCase()}</span> Nutri-Score</li>` : ''}
+      ${p.nova ? `<li><span class="nova n${p.nova}">${p.nova}</span> NOVA processing group${p.nova === 4 ? ' (ultra-processed)' : p.nova === 1 ? ' (unprocessed)' : ''}</li>` : ''}
+    </ul>
+    ${facts.length ? `<details class="ntable"><summary>Nutrition facts</summary><table><thead><tr><th></th><th>per ${per}</th>${qty ? `<th>per pack (${esc(p.quantity || qty + ' ' + p.qtyUnit)})</th>` : ''}</tr></thead>
+      <tbody>${facts.map(([l, k, u]) => `<tr class="${l.startsWith('  ') ? 'sub' : ''}"><td>${esc(l.trim())}</td><td>${f1(n[k])} ${u}</td>${qty ? `<td>${f1(n[k] * qty / 100)} ${u}</td>` : ''}</tr>`).join('')}</tbody></table></details>` : ''}
+    ${p.ingredients ? `<details><summary>Ingredients</summary><p>${esc(p.ingredients)}</p>${p.allergens?.length ? `<p><b>Allergens:</b> ${esc(p.allergens.join(', '))}</p>` : ''}</details>` : ''}
+    ${p.source === 'off' ? `<p class="small">Data from <a href="https://world.openfoodfacts.org/product/${encodeURIComponent(p.code)}" target="_blank" rel="noopener">Open Food Facts</a>. Score: nutrition 60 %, additives 30 %, organic 10 %.</p>` : ''}
+  </section>`;
+}
+
+// Products saved before nutrition facts were stored get them now, quietly; the user's own edits are kept.
+const refreshing = new Set();
+async function refreshNutrition(p) {
+  if (p.source !== 'off' || p.nutrients?.v >= 2 || refreshing.has(p.code) || !navigator.onLine) return;
+  refreshing.add(p.code);
+  try {
+    const fresh = await lookup(p.code); if (!fresh) return;
+    const mine = p.edited ? { name: p.name, brand: p.brand, quantity: p.quantity, qtyValue: p.qtyValue, qtyUnit: p.qtyUnit, image: p.image, edited: true } : {};
+    const merged = { ...p, ...fresh, ...mine, catLabel: p.catLabel || '', savedAt: p.savedAt };
+    if (db().products[p.code]) D.upsertProduct(merged); else memCache[p.code] = merged;
+    if (location.hash === '#/p/' + encodeURIComponent(p.code)) renderProduct(merged);
+  } catch { /* offline or busy: try again next time */ }
 }
 
 // Where is this kind of product cheapest? Every product of the same category, per shop, by price per kg / L.
