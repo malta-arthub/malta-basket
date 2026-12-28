@@ -21,6 +21,7 @@ function fresh() {
     list: [],       // shopping list: {code, qty, done}
     receipts: [],   // photographed receipts: {id, storeId, chain, date, lines:[…], costUsd}
     aliases: {},    // learned receipt lines per chain: {'aldi-sud': {'a330654': barcode}}
+    flyers: [],     // shop flyers read: {id, storeId, chain, from, to, items, costUsd}
     watch: {},      // watchlist: barcode -> {since: timestamp, target: price or null}
     settings: { maltaOnly: false, lastStoreId: null },
   };
@@ -102,6 +103,20 @@ export function addReceipt(r) {
   state.receipts.unshift(rec);
   save();
   return rec;
+}
+
+export const getFlyer = id => state.flyers.find(f => f.id === id) || null;
+export function addFlyer(f) {
+  const fl = { id: 'f' + uid(), createdAt: Date.now(), ...f };
+  state.flyers.unshift(fl); save(); return fl;
+}
+// Deleting a flyer takes its prices away, and products that only it created.
+export function deleteFlyer(id) {
+  state.flyers = state.flyers.filter(f => f.id !== id);
+  const gone = new Set(state.prices.filter(p => p.flyerId === id).map(p => p.code));
+  state.prices = state.prices.filter(p => p.flyerId !== id);
+  for (const c of gone) if (String(c).startsWith('r:') && !state.prices.some(p => p.code === c)) { delete state.products[c]; delete state.watch[c]; }
+  save();
 }
 
 export function deleteReceipt(id) {

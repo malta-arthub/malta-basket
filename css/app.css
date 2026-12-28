@@ -225,3 +225,11 @@ input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
 .ntable table{width:100%;border-collapse:collapse;margin:8px 0}.ntable th,.ntable td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
 .ntable th{font-size:13px;color:var(--mute);font-weight:600}.ntable td+td,.ntable th+th{text-align:right}.ntable tr.sub td:first-child{padding-left:18px;color:var(--mute)}
 .nlist details{border:0;margin:0;padding:0;background:none}
+.flitems{list-style:none;margin:0;padding:0}.flitems>li{display:flex;gap:10px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line)}
+.flitems>li.off{opacity:.45}.flinc{padding-top:22px}.flitems .thumb{width:72px;height:72px;flex:none}.flitems .thumb img{object-fit:contain}
+.flmeta{flex:1;display:flex;flex-direction:column;gap:4px;min-width:0}.flmeta small{color:var(--mute)}
+.flprice{display:flex;align-items:center;gap:8px}.flprice input{width:90px;height:40px;min-height:0}.flprice s{color:var(--mute)}
+.flmeta select{height:40px;min-height:0;font-size:15px}.chk.sm{font-size:14px;margin:0}
+.flph{position:relative;padding:0;border:1px solid var(--line);background:#fff;cursor:pointer;overflow:hidden}
+.flph small{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.55);color:#fff;font-size:11px;padding:2px 0;text-align:center}
+.flph.nophoto img{opacity:.15}

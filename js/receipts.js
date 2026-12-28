@@ -89,26 +89,21 @@ export const fileToBase64 = file => new Promise((ok, fail) => {
 export const getMode = () => localStorage.getItem('malta-basket.readmode') === 'careful' ? 'careful' : 'fast';
 export const setMode = m => localStorage.setItem('malta-basket.readmode', m === 'careful' ? 'careful' : 'fast');
 
-// onProgress(linesSoFar) is called while the answer streams in.
-export async function readReceipt(parts, onProgress = () => {}) {
-  if (typeof parts === 'string') parts = [{ kind: 'image', data: parts }];
-  const blocks = parts.map(p => p.kind === 'pdf'
-    ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: p.data } }
-    : { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.data } });
-  const intro = parts.length > 1
-    ? `These ${parts.length} files are consecutive parts of ONE receipt, in order from top to bottom. Neighbouring parts may overlap: list each receipt line only once.\n\n` : '';
+// Send pictures and a prompt to Claude and get JSON back that follows the schema. Streamed, so the
+// connection stays busy (no silent timeouts) and items can be counted as they arrive ("kind" keys).
+// what: 'receipt' or 'flyer', for the error messages.
+export async function askJSON(content, schema, onProgress = () => {}, what = 'receipt') {
   const { Anthropic, api } = await client();
   let res;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      // Streamed: the connection stays busy (no silent timeouts) and lines can be counted as they arrive.
       const stream = api.beta.messages.stream({
         model: MODELS[getMode()],
         max_tokens: 32000,
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default', // if this model declines, the API retries on a fallback model
-        output_config: { effort: getMode() === 'careful' ? 'medium' : 'low', format: { type: 'json_schema', schema: SCHEMA } },
-        messages: [{ role: 'user', content: [...blocks, { type: 'text', text: intro + PROMPT }] }],
+        output_config: { effort: getMode() === 'careful' ? 'medium' : 'low', format: { type: 'json_schema', schema } },
+        messages: [{ role: 'user', content }],
       });
       let text = '', seen = 0;
       for await (const ev of stream) {
@@ -132,18 +127,30 @@ export async function readReceipt(parts, onProgress = () => {}) {
     if (res.stop_reason !== 'schema_enforcement_failed') break; // that one can succeed when sent again
     onProgress(0);
   }
-  if (res.stop_reason === 'refusal') throw new Error('The receipt could not be read (the request was declined). Try another photo.');
-  if (res.stop_reason === 'max_tokens') throw new Error('The receipt is too long to read in one go. Photograph it in two parts.');
-  if (res.stop_reason !== 'end_turn') throw new Error(`The receipt could not be read (${res.stop_reason}). Try again.`);
+  if (res.stop_reason === 'refusal') throw new Error(`The ${what} could not be read (the request was declined). Try another photo.`);
+  if (res.stop_reason === 'max_tokens') throw new Error(`The ${what} is too long to read in one go. Photograph it in parts.`);
+  if (res.stop_reason !== 'end_turn') throw new Error(`The ${what} could not be read (${res.stop_reason}). Try again.`);
   const out = res.content.filter(b => b.type === 'text').pop()?.text;
   if (!out) throw new Error('No answer came back. Try again.');
   let data;
   try { data = JSON.parse(out); } catch { throw new Error('The answer was incomplete. Try again.'); }
-  if (!Array.isArray(data.lines)) throw new Error('The answer had no receipt lines. Try a clearer photo.');
   const u = res.usage || {};
-  const [pin, pout] = PRICES[MODELS[getMode()]];
+  const [pin, pout] = PRICES[MODELS[getMode()]] || PRICES['claude-opus-5-6'];
   data.costUsd = (u.input_tokens || 0) * pin + (u.cache_read_input_tokens || 0) * pin * 0.1 + (u.output_tokens || 0) * pout;
   data.model = res.model;
+  return data;
+}
+
+// onProgress(linesSoFar) is called while the answer streams in.
+export async function readReceipt(parts, onProgress = () => {}) {
+  if (typeof parts === 'string') parts = [{ kind: 'image', data: parts }];
+  const blocks = parts.map(p => p.kind === 'pdf'
+    ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: p.data } }
+    : { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.data } });
+  const intro = parts.length > 1
+    ? `These ${parts.length} files are consecutive parts of ONE receipt, in order from top to bottom. Neighbouring parts may overlap: list each receipt line only once.\n\n` : '';
+  const data = await askJSON([...blocks, { type: 'text', text: intro + PROMPT }], SCHEMA, onProgress, 'receipt');
+  if (!Array.isArray(data.lines)) throw new Error('The answer had no receipt lines. Try a clearer photo.');
   return data;
 }
 

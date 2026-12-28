@@ -9,6 +9,7 @@ import * as RV from './receipt-view.js';
 import * as C from './category.js';
 import * as A from './alerts.js';
 import * as N from './nutrition.js';
+import * as FV from './flyer-view.js';
 import { getKey, setKey, photoToJpeg } from './receipts.js';
 
 const { db } = D;
@@ -54,12 +55,12 @@ function toast(msg) {
 function route() {
   stopScanner();
   const [, view, arg] = (location.hash || '#/scan').split('/');
-  const tab = { p: 'products', receipts: 'scan', r: 'scan' }[view] || view;
+  const tab = { p: 'products', receipts: 'scan', r: 'scan', flyers: 'scan', fl: 'scan' }[view] || view;
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === tab));
   window.scrollTo(0, 0);
   ({
     scan: viewScan, p: () => viewProduct(decodeURIComponent(arg || '')), products: viewProducts, list: viewList, settings: viewSettings,
-    receipts: () => RV.viewReceipts(main), r: () => RV.viewReceipt(main, decodeURIComponent(arg || '')),
+    receipts: () => RV.viewReceipts(main), flyers: () => FV.viewFlyers(main), fl: () => FV.viewFlyer(main, decodeURIComponent(arg || '')), r: () => RV.viewReceipt(main, decodeURIComponent(arg || '')),
   }[view] || viewScan)();
 }
 addEventListener('hashchange', route);
@@ -114,6 +115,7 @@ function viewScan() {
       <button class="btn">Look up</button>
     </form>
     <a class="btn ghost big rcbtn" href="#/receipts">🧾 Read a receipt${db().receipts.some(r => r.lines.some(l => l.status === 'pending')) ? ' · lines to pair' : ''}</a>
+    <a class="btn ghost big rcbtn" href="#/flyers">📰 Read a flyer</a>
   </section>
   ${backupBanner()}
   ${(() => { const ws = Object.values(db().products).filter(p => D.isWatched(p.code)).map(watchInfo).sort((a, b) => a.rank - b.rank || (b.last?.date || '').localeCompare(a.last?.date || '')).slice(0, 4);
@@ -749,5 +751,6 @@ function viewSettings() {
 // Ask the browser to keep this app's data even when the phone runs low on space.
 navigator.storage?.persist?.().catch(() => {});
 RV.setUi({ esc, img, badge, toast, go, storeOptions, countrySelect, getProduct });
+FV.setUi({ esc, img, toast, go, storeOptions, countrySelect, getProduct });
 route();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
